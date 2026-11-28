@@ -14,4 +14,6 @@ web/client/dist/
 a.out
 __pycache__/
 
+.vscode/
+
 CLAUDE.md
