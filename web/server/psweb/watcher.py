@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import bundle, db, gitops, history, solvedac, workspace
-from .config import LANGS, SOURCE_LANGS, env
+from .config import LANGS, ROOT, SOURCE_LANGS, TEMPLATES, env
 
 log = logging.getLogger("psweb.watcher")
 INTERVAL_S = 30
@@ -62,6 +62,23 @@ def _current_bundle(p):
     return None, None
 
 
+def _untouched(p, lang):
+    """풀이 파일이 템플릿 그대로인지 (공백 무시). 그런 코드는 AC 로 커밋하지 않는다 (다른 기기에서 푼 경우)."""
+    src = workspace.source(p["id"], lang)
+    tpl = TEMPLATES / LANGS[lang]["file"]
+    squash = lambda t: re.sub(r"\s+", "", t)
+    return src.exists() and tpl.exists() and squash(src.read_text(encoding="utf-8")) == squash(tpl.read_text(encoding="utf-8"))
+
+
+def solution_date(pid):
+    """solution/ 에 이미 있는 소스(다른 기기에서 커밋해 pull 한 것 등)의 '푼 날짜' 주석. 없으면 None."""
+    for rel in gitops.solution_files().get(pid, []):
+        m = re.search(r"푼 날짜:\s*(\d{4}-\d{2}-\d{2})", (ROOT / rel).read_text(encoding="utf-8", errors="replace")[:1000])
+        if m:
+            return m.group(1)
+    return None
+
+
 def recently_edited():
     """제출본 없이 제출했을 수 있는 문제: 풀이 중이고 풀이 파일을 최근에 고친 것 (이미 감시 중인 것은 뺀다)."""
     out = []
@@ -103,15 +120,27 @@ def confirm_ac(pid, manual=False):
             db.upsert(pid, **{k: meta[k] for k in ("level", "tags", "solved_count") if k in meta})
             p = db.set_status(pid, "solved")
         snap = workspace.pdir(pid) / f".submitted.{p['language']}"
-        note = ""
+        note, skip = "", ""
+        existing = gitops.solution_files().get(pid)
         if snap.exists():
             source, lang = snap.read_text(encoding="utf-8"), p["language"]
+        elif existing:                    # 다른 기기에서 커밋한 소스가 이미 있다 (덮어쓰지 않는다)
+            source, lang = None, None
+            skip = f"이미 {existing[0]} 가 있어 커밋하지 않았습니다 (다른 기기에서 푼 것으로 봅니다)."
+            if d := solution_date(pid):
+                p = db.upsert(pid, solved_at=d)
         else:
             source, lang = _current_bundle(p)
             note = "제출본이 없어 지금 코드의 번들을 커밋했습니다."
-            if lang and lang != p["language"]:
+            if lang and _untouched(p, lang):
+                source = None
+                skip = ("풀이 코드가 템플릿 그대로라 커밋하지 않았습니다 (다른 기기에서 푼 것으로 봅니다). "
+                        "'소스 모으기' 에서 소스를 넣을 수 있습니다.")
+            elif lang and lang != p["language"]:
                 p = db.upsert(pid, language=lang)
-        if source is not None:
+        if skip:
+            commit = {"ok": True, "log": skip}
+        elif source is not None:
             files = {gitops.solution_rel(pid, lang): with_header(source, lang, p)}
             # 그 달의 기록만 같은 커밋에 (다른 달은 '소스 모으기' 로 바뀌었을 수 있고, 사용자가 직접 커밋한다)
             files.update(history.build_month(p["solved_at"][:7]))
@@ -123,6 +152,45 @@ def confirm_ac(pid, manual=False):
         db.upsert(pid, commit_log=("" if commit["ok"] else "실패: ") + commit["log"])
         log.info("AC %s: %s", pid, commit["log"])
         return {"solved": True, "commit": commit}
+
+
+SYNC_STATUSES = ("queued", "later", "paused")
+
+
+def sync_solved_elsewhere():
+    """다른 기기에서 푼 문제를 AC 로 옮긴다: 대기 / 나중에 / 풀다 만 문제 중 solved.ac 에 AC 인 것.
+
+    추가할 때 이미 푼 문제였던 것(presolved = 1, 다시 풀려고 넣은 것)은 건드리지 않는다. 커밋은 하지 않는다
+    (그 기기에서 커밋했을 것이다). solution/ 에 소스가 있으면(pull 한 것) 그 '푼 날짜'를, 없으면 오늘을 쓴다.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    handle = env("BOJ_HANDLE")
+    if not handle:
+        return []
+    rows = [p for p in db.list_all() if p["status"] in SYNC_STATUSES and p["presolved"] != 1]
+    if not rows:
+        return []
+    with ThreadPoolExecutor(4) as ex:
+        flags = list(ex.map(lambda p: solvedac.solved_by(p["id"], handle), rows))
+    moved = []
+    for p, solved in zip(rows, flags):
+        if not solved:
+            continue
+        try:
+            meta = solvedac.problem(p["id"]) or {}
+        except solvedac.ApiError:
+            meta = {}
+        with commit_lock:
+            db.upsert(p["id"], **{k: meta[k] for k in ("level", "tags", "solved_count") if k in meta})
+            db.set_status(p["id"], "solved")
+            have = gitops.solution_files().get(p["id"])
+            date = solution_date(p["id"]) or db.today()
+            note = f"소스: {have[0]}" if have else "이 기기에는 소스가 없습니다. '소스 모으기' 에서 넣을 수 있습니다."
+            db.upsert(p["id"], solved_at=date, commit_log=f"다른 기기에서 푼 것으로 확인했습니다 (solved.ac). {note}")
+        moved.append({"id": p["id"], "title": p["title"], "solvedAt": date, "hasSource": bool(have)})
+        log.info("다른 기기에서 푼 문제: %s", p["id"])
+    return moved
 
 
 def _cleanup():

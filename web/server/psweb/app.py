@@ -97,7 +97,7 @@ def need_lang(lang):
     return lang
 
 
-def add_problem(pid, meta=None, source=""):
+def add_problem(pid, meta=None, source="", presolved=None):
     """BOJ 에서 지문을 받고(캐시 우선) 기록에 넣는다. solved.ac 메타가 없으면 따로 받는다."""
     st = boj.fetch(pid)
     if meta is None:
@@ -111,6 +111,8 @@ def add_problem(pid, meta=None, source=""):
             fields[k] = meta[k]
     if db.get(pid) is None:
         fields["source"] = source
+        if presolved is not None:     # 이미 푼 문제였는지: 다른 기기 동기화(watcher.sync_solved_elsewhere)에서 뺀다
+            fields["presolved"] = presolved
     return db.upsert(pid, **fields)
 
 
@@ -175,7 +177,8 @@ def draw(body: Draw):
     added, failed = [], []
     for m in picked:                  # 한 문제가 실패해도 나머지는 넣는다
         try:
-            added.append(public(add_problem(m["id"], m, source=f"rand: {query}")))
+            # 뽑기 쿼리는 -@핸들 이 붙어 있어 안 푼 문제만 나온다
+            added.append(public(add_problem(m["id"], m, source=f"rand: {query}", presolved=0 if "-@" in query else None)))
         except boj.BojError as e:
             failed.append({"id": m["id"], "error": str(e)})
     if not added:
@@ -190,7 +193,17 @@ class AddById(BaseModel):
 @app.post("/api/problems")
 @api_error
 def add(body: AddById):
-    return public(add_problem(body.id, source="manual"))
+    presolved = None
+    if env("BOJ_HANDLE") and db.get(body.id) is None:
+        presolved = int(solvedac.solved_by(body.id, env("BOJ_HANDLE")))
+    return public(add_problem(body.id, source="manual", presolved=presolved))
+
+
+@app.post("/api/sync")
+@api_error
+def sync():
+    """다른 기기에서 푼 문제를 AC 로 옮긴다 (홈을 열 때 한 번)."""
+    return {"solved": watcher.sync_solved_elsewhere()}
 
 
 # ---- 문제 하나 ----

@@ -1,7 +1,43 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
 import { api, openEditorResult, useProblemMutation, useProblems, useSettings, type Lang, type Problem } from "../api";
 import { ErrorBox, LaterButton, ProblemLink, SkipButton, StatusBadge, Tags, Tier, formatDate, formatDay } from "../components";
+
+// 페이지를 새로 불러올 때 한 번만 (다른 화면에 다녀와도 다시 하지 않는다).
+let syncedThisLoad = false;
+
+/** 다른 기기에서 푼 문제(대기 / 나중에 / 풀다 만)를 AC 로 옮긴다. solved.ac 를 문제마다 한 번씩 확인한다. */
+function SyncNotice() {
+  const qc = useQueryClient();
+  const sync = useMutation({
+    mutationFn: api.sync,
+    onSuccess: (r) => {
+      if (r.solved.length) qc.invalidateQueries({ queryKey: ["problems"] });
+    },
+  });
+  useEffect(() => {
+    if (syncedThisLoad) return;
+    syncedThisLoad = true;
+    sync.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (sync.isPending) return <p className="small muted">다른 기기에서 푼 문제가 있는지 확인하는 중…</p>;
+  if (sync.error) return <ErrorBox error={sync.error} />;
+  const moved = sync.data?.solved ?? [];
+  if (!moved.length) return null;
+  return (
+    <div className="ok-box small">
+      다른 기기에서 푼 {moved.length}문제를 AC 로 옮겼습니다:{" "}
+      {moved.map((m) => (
+        <span key={m.id} className="chip">
+          <span className="pid">{m.id}</span> {m.title}
+          {!m.hasSource && <span className="muted"> (소스 없음)</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export default function Home() {
   const problems = useProblems();
@@ -15,6 +51,7 @@ export default function Home() {
 
   return (
     <div className="stack">
+      <SyncNotice />
       <CurrentCard p={current} />
       {watching.length > 0 && (
         <p className="small muted">

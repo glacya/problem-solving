@@ -171,6 +171,8 @@ export const api = {
   memo: (id: number) => call<Memo>(`/problems/${id}/memo`),
   saveMemo: (id: number, text: string) => call<Memo>(`/problems/${id}/memo`, { method: "PUT", body: { text } }),
   health: () => call<{ ok: boolean }>("/health"),
+  sync: () =>
+    call<{ solved: { id: number; title: string; solvedAt: string; hasSource: boolean }[] }>("/sync", { body: {} }),
   missing: (refresh = false) => call<Missing>(`/backfill/missing${refresh ? "?refresh=true" : ""}`),
   parsePage: (html: string) => call<BojPage>("/backfill/parse", { body: { html } }),
   backfillInfo: (id: number) => call<BackfillInfo>(`/backfill/${id}`),
