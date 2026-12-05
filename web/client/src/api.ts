@@ -40,6 +40,15 @@ export interface Statement {
   samples: { input: string; output: string }[];
 }
 
+/** 영어·한국어가 아닌 지문의 한국어 번역 (서버가 백그라운드로 만든다). 예제는 번역하지 않는다. */
+export interface Translation {
+  status: "none" | "pending" | "done" | "error"; // none: 번역할 필요 없음
+  lang?: string; // 원문 언어 ("러시아어")
+  title?: string;
+  sections?: Statement["sections"];
+  error?: string;
+}
+
 export interface Detail {
   problem: Problem;
   statement: Statement | null;
@@ -144,6 +153,8 @@ export const api = {
   settings: () => call<Settings>("/settings"),
   problems: () => call<Problem[]>("/problems"),
   detail: (id: number) => call<Detail>(`/problems/${id}`),
+  translation: (id: number) => call<Translation>(`/problems/${id}/translation`),
+  retranslate: (id: number) => call<Translation>(`/problems/${id}/translate`, { body: {} }),
   draw: (n: number, query?: string) =>
     call<{ query: string; added: Problem[]; failed: { id: number; error: string }[] }>("/draw", { body: { n, query } }),
   add: (id: number) => call<Problem>("/problems", { body: { id } }),
@@ -198,6 +209,14 @@ export const useHealth = () =>
 export const useSettings = () => useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
 export const useProblems = () => useQuery({ queryKey: ["problems"], queryFn: api.problems });
 export const useDetail = (id: number) => useQuery({ queryKey: ["problem", id], queryFn: () => api.detail(id) });
+
+/** 번역 중이면 3초마다 다시 받는다. */
+export const useTranslation = (id: number) =>
+  useQuery({
+    queryKey: ["translation", id],
+    queryFn: () => api.translation(id),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 3000 : false),
+  });
 
 /** 소스가 없는 푼 문제. 서버가 solved.ac 목록을 캐시하므로 빠르다 (처음 한 번과 '새로 불러오기' 때만 몇 초).
  *  북마클릿이 다른 탭에서 저장하므로 창으로 돌아오면 다시 받는다. */

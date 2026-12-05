@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import backfill, boj, cleanup, gitops, bundle, db, judge, solvedac, watcher, workspace
+from . import backfill, boj, cleanup, gitops, bundle, db, judge, solvedac, translate, watcher, workspace
 from .config import CLIENT_DIST, LANGS, SOURCE_LANGS, default_query, env, normalize_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -100,6 +100,7 @@ def need_lang(lang):
 def add_problem(pid, meta=None, source="", presolved=None):
     """BOJ 에서 지문을 받고(캐시 우선) 기록에 넣는다. solved.ac 메타가 없으면 따로 받는다."""
     st = boj.fetch(pid)
+    translate.ensure(pid, st)      # 영어·한국어가 아니면 백그라운드로 번역한다
     if meta is None:
         try:
             meta = solvedac.problem(pid) or {}
@@ -223,6 +224,25 @@ def detail(pid: int):
     }
 
 
+@app.get("/api/problems/{pid}/translation")
+def get_translation(pid: int):
+    """지문 번역. 필요한데 아직 없으면(서버가 번역 중에 꺼졌던 경우 등) 여기서 시작한다."""
+    need(pid)
+    st = boj.load(pid)
+    translate.ensure(pid, st)
+    return translate.status(pid, st)
+
+
+@app.post("/api/problems/{pid}/translate")
+def retry_translation(pid: int):
+    need(pid)
+    st = boj.load(pid)
+    if not translate.needed(st):
+        raise HTTPException(400, "번역할 필요가 없는 지문입니다 (영어 또는 한국어).")
+    translate.ensure(pid, st, retry=True)
+    return translate.status(pid, st)
+
+
 class Status(BaseModel):
     status: str
     reason: str | None = None
@@ -274,7 +294,7 @@ def start(pid: int, body: Lang):
     need(pid)
     lang = need_lang(body.lang)
     if boj.load(pid) is None:
-        boj.fetch(pid)
+        translate.ensure(pid, boj.fetch(pid))
     path = workspace.ensure_source(pid, lang)
     fields = {"language": lang}
     if need(pid)["presolved"] is None and env("BOJ_HANDLE"):

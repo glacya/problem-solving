@@ -182,24 +182,34 @@ def save(pid, st):
     for sub in ("inputs", "outputs", "answers"):
         (d / sub).mkdir(parents=True, exist_ok=True)
     (d / "statement.json").write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
-
-    md = [f"# {pid}. {st['title']}", "", f"https://www.acmicpc.net/problem/{pid}", ""]
-    if st["timeLimit"]:
-        md.append(f"- 시간 제한: {st['timeLimit']}")
-    if st["memoryLimit"]:
-        md.append(f"- 메모리 제한: {st['memoryLimit']}")
-    md.append("")
-    for s in st["sections"]:
-        md += [f"## {s['name']}", "", s["text"], ""]
-    for i, s in enumerate(st["samples"]):
-        md += [f"## 예제 {i}", "", "```", s["input"].rstrip("\n"), "```", "", "```", s["output"].rstrip("\n"), "```", ""]
-    (d / "problem.md").write_text("\n".join(md), encoding="utf-8")
+    write_md(pid, st)
 
     for old in list((d / "inputs").glob("sample*.in")) + list((d / "outputs").glob("sample*.out")):
         old.unlink()
     for i, s in enumerate(st["samples"]):
         (d / "inputs" / f"sample{i}.in").write_text(s["input"], encoding="utf-8")
         (d / "outputs" / f"sample{i}.out").write_text(s["output"], encoding="utf-8")
+
+
+def write_md(pid, st, tr=None):
+    """VSCode 에서 읽는 problem.md. 번역(translate.py)이 있으면 번역을 먼저, 원문을 뒤에 둔다."""
+    md = [f"# {pid}. {st['title']}", "", f"https://www.acmicpc.net/problem/{pid}", ""]
+    if tr and tr.get("title"):
+        md += [f"번역 제목: {tr['title']}", ""]
+    if st["timeLimit"]:
+        md.append(f"- 시간 제한: {st['timeLimit']}")
+    if st["memoryLimit"]:
+        md.append(f"- 메모리 제한: {st['memoryLimit']}")
+    md.append("")
+    if tr:
+        for s in tr["sections"]:
+            md += [f"## {s['name']} (번역)", "", s["text"], ""]
+        md += [f"# 원문 ({tr['lang']})" if tr.get("lang") else "# 원문", ""]
+    for s in st["sections"]:
+        md += [f"## {s['name']}", "", s["text"], ""]
+    for i, s in enumerate(st["samples"]):
+        md += [f"## 예제 {i}", "", "```", s["input"].rstrip("\n"), "```", "", "```", s["output"].rstrip("\n"), "```", ""]
+    (PROBLEMS / str(pid) / "problem.md").write_text("\n".join(md), encoding="utf-8")
 
 
 def load(pid):

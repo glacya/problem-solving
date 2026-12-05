@@ -1,5 +1,16 @@
+import { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router";
-import { api, openEditorResult, useDetail, useProblemMutation, useSettings, type Lang } from "../api";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  api,
+  openEditorResult,
+  useDetail,
+  useProblemMutation,
+  useSettings,
+  useTranslation,
+  type Lang,
+  type Statement,
+} from "../api";
 import { ErrorBox, LaterButton, SkipButton, StatementView, StatusBadge, Tags, Tier } from "../components";
 import MemoEditor from "../Memo";
 
@@ -77,7 +88,7 @@ export default function ProblemPage() {
       </section>
 
       <div className="with-aside">
-        <section className="card">{st ? <StatementView st={st} /> : <p className="muted">지문이 없습니다.</p>}</section>
+        <section className="card">{st ? <Statements id={id} st={st} /> : <p className="muted">지문이 없습니다.</p>}</section>
         <aside className="aside">
           <MemoEditor id={id} />
         </aside>
@@ -87,5 +98,52 @@ export default function ProblemPage() {
         <Link to="/">← 목록</Link>
       </p>
     </div>
+  );
+}
+
+/** 원문 / 한국어 번역 탭. 영어·한국어 지문은 탭 없이 원문만 보인다. 예제 입출력은 번역하지 않는다. */
+function Statements({ id, st }: { id: number; st: Statement }) {
+  const tr = useTranslation(id);
+  const qc = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => api.retranslate(id),
+    onSuccess: (data) => qc.setQueryData(["translation", id], data),
+  });
+  const [view, setView] = useState<"translated" | "original">("translated");
+  const t = tr.data;
+  if (!t || t.status === "none") return <StatementView st={st} />;
+
+  const showTranslated = view === "translated";
+  return (
+    <>
+      <div className="tabs">
+        <button className={`tab ${showTranslated ? "on" : ""}`} onClick={() => setView("translated")}>
+          한국어 번역{t.status === "pending" ? " (번역 중...)" : ""}
+        </button>
+        <button className={`tab ${showTranslated ? "" : "on"}`} onClick={() => setView("original")}>
+          원문{t.lang ? ` (${t.lang})` : ""}
+        </button>
+      </div>
+      {!showTranslated ? (
+        <StatementView st={st} />
+      ) : t.status === "done" && t.sections ? (
+        <>
+          {t.title && <p className="muted small">제목: {t.title}</p>}
+          <StatementView st={{ ...st, sections: t.sections }} />
+        </>
+      ) : t.status === "error" ? (
+        <div className="stack">
+          <p className="muted">번역하지 못했습니다: {t.error}</p>
+          <p>
+            <button className="btn" disabled={retry.isPending} onClick={() => retry.mutate()}>
+              다시 번역
+            </button>
+          </p>
+          <ErrorBox error={retry.error} />
+        </div>
+      ) : (
+        <p className="muted">번역하는 중입니다. 보통 1분 안에 끝납니다. 그동안 원문을 볼 수 있습니다.</p>
+      )}
+    </>
   );
 }

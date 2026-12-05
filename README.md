@@ -29,6 +29,7 @@ cp .env.example .env    # SOLVEDAC_CLIENT_ID, SOLVEDAC_CLIENT_SECRET, BOJ_HANDLE
 1. **홈**에서 문제를 뽑거나, 풀다 만 문제 / 나중에 풀기 / 대기 중인 문제를 고른다. 안 푼 문제의 티어와 태그는 보이지 않는다.
 2. **C++로 풀기** 또는 **Python으로 풀기**를 누르면 `problems/<번호>/main.cpp`(또는 `main.py`)가 VSCode에서 열린다.
    - 지문은 `problem.md`, 예제는 `inputs/`, `outputs/`에 있다.
+   - 영어·한국어가 아닌 지문은 Claude Code(`claude -p`)로 한국어 번역을 만든다. 문제 페이지에서 '한국어 번역 / 원문' 탭으로 바꿔 본다(예제는 번역하지 않는다).
    - 직접 만든 테스트는 `inputs/이름.in`(정답은 `outputs/이름.out`)에 넣는다.
    - 메모는 문제 페이지 옆에 쓴다.
    - 공용 코드는 `lib/`에 두고 `#include "x.cpp"` 또는 `import x`로 쓴다.
