@@ -13,11 +13,13 @@
 #   주소: http://127.0.0.1:8710 (PS_PORT 로 바꿀 수 있다)
 #   서버의 상태(기록, 메모, AC 대기)는 data/ 와 problems/ 에 있으므로 언제 껐다 켜도 이어진다.
 #   VSCode 터미널에서 띄우면 '풀기' 가 그 VSCode 에서 바로 파일을 연다.
+#   WSL 이면 Windows 작업 관리자에 "PS 서버 :8710 (WSL)" 로 보이고, 거기서 끝내도 서버가 꺼진다.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 port="${PS_PORT:-8710}"
+export PS_PORT="$port"                    # 서버가 Windows 작업 관리자용 프로세스 이름에 쓴다 (winproc.py)
 url="http://127.0.0.1:$port/"
 pidfile="$root/data/server.$port.pid"     # 포트별로 따로 둔다 (테스트용 서버가 실제 서버의 PID 를 덮지 않게)
 logfile="$root/data/server.log"
@@ -90,6 +92,7 @@ case "${1:-open}" in
     fg) exec "${uvicorn[@]}" ;;
     dev)
         export PATH="$root/.tools/node/bin:$PATH"
+        export WINDOWS_PROCESS=0          # --reload 는 워커를 다시 띄우므로 작업 관리자 연동을 끈다
         "${uvicorn[@]}" --reload &
         trap 'kill $! 2>/dev/null' EXIT
         cd "$root/web/client"

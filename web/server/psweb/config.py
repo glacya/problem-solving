@@ -11,7 +11,7 @@ CLIENT_DIST = ROOT / "web" / "client" / "dist"
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 
 LANGS = {
-    "cpp": {"label": "C++20", "file": "main.cpp", "boj": "C++20"},
+    "cpp": {"label": "C++23", "file": "main.cpp", "boj": "C++23"},
     "py": {"label": "Python 3", "file": "main.py", "boj": "Python 3 / PyPy3"},
 }
 

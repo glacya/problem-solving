@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import backfill, boj, cleanup, gitops, bundle, db, judge, solvedac, translate, watcher, workspace
+from . import backfill, boj, cleanup, gitops, bundle, db, judge, solvedac, translate, watcher, winproc, workspace
 from .config import CLIENT_DIST, LANGS, SOURCE_LANGS, default_query, env, normalize_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -24,7 +24,9 @@ async def lifespan(_app):
     if moved:
         logging.getLogger("psweb").info("solution 파일 %d개를 새 폴더 구조로 옮겼습니다.", len(moved))
     watcher.start()        # 서버가 꺼져 있던 동안 남은 AC 확인도 이어서 한다
+    winproc.start()        # WSL 이면 Windows 작업 관리자에서도 보이고 끌 수 있게
     yield
+    winproc.stop()
     watcher.stop()
 
 

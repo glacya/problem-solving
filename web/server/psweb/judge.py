@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+from .config import env
+
 
 def _lines(text):
     ls = text.replace("\r\n", "\n").split("\n")
@@ -107,6 +109,11 @@ def _run(cmd, in_path, out_path, kill_s):
     return ("timeout" if killed.is_set() else rc), ms, mem, err[:4000]
 
 
+def cxx():
+    """C++ 컴파일러: .env 의 CXX → g++-14 (BOJ C++23 과 같은 GCC 14.2) → g++."""
+    return env("CXX") or shutil.which("g++-14") or "g++"
+
+
 def judge(pdir: Path, code: str, lang: str, tl_ms: int):
     inputs, outputs, answers = pdir / "inputs", pdir / "outputs", pdir / "answers"
     answers.mkdir(exist_ok=True)
@@ -117,8 +124,8 @@ def judge(pdir: Path, code: str, lang: str, tl_ms: int):
         if lang == "cpp":
             (work / "main.cpp").write_text(code, encoding="utf-8")
             t0 = time.monotonic()
-            # BOJ 의 C++20 과 같은 표준(gnu++20, GNU 확장 포함). ONLINE_JUDGE 는 정의하지 않는다 (로컬 디버그 출력용).
-            c = subprocess.run(["g++", "-std=gnu++20", "-O2", "-o", str(work / "main"), str(work / "main.cpp")],
+            # BOJ 의 C++23 과 같은 표준(gnu++23, GNU 확장 포함). ONLINE_JUDGE 는 정의하지 않는다 (로컬 디버그 출력용).
+            c = subprocess.run([cxx(), "-std=gnu++23", "-O2", "-o", str(work / "main"), str(work / "main.cpp")],
                                capture_output=True, text=True)
             res["compile"] = {"ok": c.returncode == 0, "ms": int((time.monotonic() - t0) * 1000),
                               "log": c.stderr[-8000:]}

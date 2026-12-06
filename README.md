@@ -5,7 +5,7 @@ BOJ 문제를 고르고, VSCode로 풀고, 제출하고, AC 기록을 커밋하�
 ## 필요한 것
 
 - Linux 또는 WSL
-- `g++` (C++20), `python3` 3.11+ (venv, pip 사용 가능), `curl`, `git`
+- `g++` (C++23). BOJ와 같은 GCC 14를 쓰려면 `sudo apt install g++-14` (있으면 채점에 그것을 쓴다), `python3` 3.11+ (venv, pip 사용 가능), `curl`, `git`
 - [solved.ac API 키](https://backstage.solved.ac/ko/developer/apps): 앱을 등록해 받는다.
 - Node.js는 따로 설치하지 않아도 된다. `setup.sh`가 `.tools/node`에 받는다.
 
@@ -60,3 +60,5 @@ cp .env.example .env    # SOLVEDAC_CLIENT_ID, SOLVEDAC_CLIENT_SECRET, BOJ_HANDLE
 AC를 받고 마지막 제출일로부터 3일이 지난 문제의 풀이 폴더(`problems/<번호>/`)는 서버가 자동으로 지운다(메모는 남긴다). **기록** 페이지에서 바로 정리할 수도 있다.
 
 `./ps.sh`를 VSCode 터미널에서 실행하면 '풀기' 버튼이 그 VSCode에서 바로 파일을 연다.
+
+WSL에서 띄우면 Windows 작업 관리자에 **PS 서버 :8710 (WSL)**(세부 정보 탭에서는 `ps-server-8710.exe`)로 보이고, 거기서 '작업 끝내기'를 눌러도 서버가 꺼진다. 원하지 않으면 `.env`에 `WINDOWS_PROCESS=0`을 넣는다.
