@@ -148,8 +148,9 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transpare
 .statement-body pre, .sample { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 6px 0; }
 .statement-body table { border-collapse: collapse; }
 .statement-body td, .statement-body th { border: 1px solid var(--line); padding: 4px 8px; }
-.sample-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 720px) { .sample-row { grid-template-columns: 1fr; } }
+.sample-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }  /* 긴 줄이 칸을 넓히지 않고 칸 안에서 가로 스크롤 */
+.sample-row > div { min-width: 0; }
+@media (max-width: 720px) { .sample-row { grid-template-columns: minmax(0, 1fr); } }
 .sample-head { display: flex; align-items: center; justify-content: space-between; }
 
 /* 제출 */
@@ -174,7 +175,7 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transpare
 .with-aside { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .aside { position: sticky; top: 64px; }
 @media (max-width: 900px) {
-  .with-aside { grid-template-columns: 1fr; }
+  .with-aside { grid-template-columns: minmax(0, 1fr); }
   .aside { position: static; order: -1; }
 }
 .memo textarea {
