@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import backfill, boj, cleanup, gitops, bundle, db, judge, solvedac, translate, watcher, winproc, workspace
+from . import backfill, boj, cleanup, concepts, gitops, bundle, db, judge, solvedac, translate, watcher, winproc, workspace
 from .config import CLIENT_DIST, LANGS, SOURCE_LANGS, default_query, env, normalize_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -134,6 +134,8 @@ def api_error(fn):
         except bundle.BundleError as e:
             raise HTTPException(400, str(e)) from None
         except backfill.BackfillError as e:
+            raise HTTPException(e.status, str(e)) from None
+        except concepts.ConceptError as e:
             raise HTTPException(e.status, str(e)) from None
     return wrap
 
@@ -392,6 +394,31 @@ def watch(pid: int):
 def unwatch(pid: int):
     need(pid)
     return public(db.upsert(pid, watch_until=None))
+
+
+# ---- 개념 위키 (concepts/) ----
+
+@app.get("/api/concepts")
+@api_error
+def concept_list():
+    """클래스별 개념 목록과 문서의 한 줄 요약."""
+    return concepts.overview()
+
+
+@app.get("/api/concepts/{slug}")
+@api_error
+def concept_detail(slug: str):
+    return concepts.detail(slug)
+
+
+@app.post("/api/concepts/{slug}/open-editor")
+@api_error
+def concept_open_editor(slug: str):
+    """문서를 VSCode 로 연다. 아직 없으면 VSCode 가 새 파일로 연다 (저장해야 생긴다)."""
+    if not concepts.SLUG.match(slug):
+        raise HTTPException(400, "잘못된 개념 이름입니다.")
+    path = concepts.doc_path(slug)
+    return {"path": str(path), "opened": workspace.open_in_editor(path), "editorUri": workspace.editor_uri(path)}
 
 
 # ---- 예전 소스 모으기 ----

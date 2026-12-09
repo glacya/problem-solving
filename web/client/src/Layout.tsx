@@ -16,6 +16,7 @@ export default function Layout() {
           </NavLink>
           <NavLink to="/history">기록</NavLink>
           <NavLink to="/backfill">소스 모으기</NavLink>
+          <NavLink to="/concepts">개념</NavLink>
           <span className="spacer" />
           {settings.data && (
             <span className="muted small">

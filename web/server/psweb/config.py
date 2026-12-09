@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[3]          # 저장소 루트
 PROBLEMS = ROOT / "problems"                          # 문제별 작업 폴더 (VSCode 에서 코딩)
 LIB = ROOT / "lib"                                    # 자주 쓰는 코드 (#include / import 로 가져다 쓴다)
 SOLUTIONS = ROOT / "solution"                         # AC 받은 제출본 (커밋 대상)
+CONCEPTS = ROOT / "concepts"                          # 개념 위키 (index.md 목록, <슬러그>.md 문서; 사용자가 커밋)
 DATA = ROOT / "data"                                  # SQLite 등 로컬 상태
 CLIENT_DIST = ROOT / "web" / "client" / "dist"
 TEMPLATES = Path(__file__).resolve().parent / "templates"

@@ -12,6 +12,8 @@ import SubmitPage from "./pages/SubmitPage";
 import History from "./pages/History";
 import Backfill from "./pages/Backfill";
 import BackfillAdd from "./pages/BackfillAdd";
+import Concepts from "./pages/Concepts";
+import ConceptPage from "./pages/ConceptPage";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: true, retry: 1 } },
@@ -29,6 +31,8 @@ const router = createBrowserRouter([
       { path: "history", element: <History /> },
       { path: "backfill", element: <Backfill /> },
       { path: "backfill/add", element: <BackfillAdd /> },
+      { path: "concepts", element: <Concepts /> },
+      { path: "concepts/:slug", element: <ConceptPage /> },
     ],
   },
 ]);

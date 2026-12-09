@@ -136,6 +136,38 @@ export interface JudgeResult {
   bundle?: { lines: number; bytes: number; used: string[] };
 }
 
+/** 개념 위키: concepts/index.md 의 개념 하나. summary 는 문서의 한 줄 요약 (문서가 없으면 ""). */
+export interface ConceptItem {
+  slug: string;
+  name: string;
+  scope: string; // 목록에 적은 "다룰 내용"
+  hasDoc: boolean;
+  summary: string;
+}
+
+export interface ConceptList {
+  classes: { level: number; title: string; concepts: ConceptItem[] }[];
+}
+
+export interface ConceptRef {
+  slug: string;
+  name: string;
+}
+
+export interface ConceptDoc {
+  slug: string;
+  name: string;
+  level: number | null; // 목록에 없는 문서면 null
+  classTitle: string;
+  scope: string;
+  markdown: string | null; // 문서가 아직 없으면 null
+  path: string;
+  names: Record<string, string>; // 슬러그 → 이름 ([[슬러그]] 링크 표시용)
+  backlinks: ConceptRef[];
+  prev: ConceptRef | null;
+  next: ConceptRef | null;
+}
+
 export class ApiError extends Error {}
 
 async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
@@ -191,6 +223,12 @@ export const api = {
     call<{ id: number; path: string; history: string; historyFiles: string[] }>(`/backfill/${id}`, {
       body: { date, lang, code },
     }),
+  concepts: () => call<ConceptList>("/concepts"),
+  concept: (slug: string) => call<ConceptDoc>(`/concepts/${encodeURIComponent(slug)}`),
+  openConcept: (slug: string) =>
+    call<{ opened: boolean; editorUri: string; path: string }>(`/concepts/${encodeURIComponent(slug)}/open-editor`, {
+      body: {},
+    }),
   cleanupPreview: () =>
     call<{ keepDays: number; candidates: { id: number; title: string; last: string }[] }>("/cleanup"),
   cleanup: () => call<{ removed: { id: number; title: string; last: string }[] }>("/cleanup", { body: {} }),
@@ -222,6 +260,11 @@ export const useTranslation = (id: number) =>
  *  북마클릿이 다른 탭에서 저장하므로 창으로 돌아오면 다시 받는다. */
 export const useMissing = () =>
   useQuery({ queryKey: ["backfill-missing"], queryFn: () => api.missing(), retry: false });
+
+/** 개념 위키. 문서는 VSCode 에서 고치므로 창으로 돌아오면 다시 받는다 (기본 refetchOnWindowFocus). */
+export const useConcepts = () => useQuery({ queryKey: ["concepts"], queryFn: api.concepts });
+export const useConcept = (slug: string) =>
+  useQuery({ queryKey: ["concept", slug], queryFn: () => api.concept(slug), retry: false });
 
 /** BOJ 채점 현황: 그 문제의 내 맞은 제출. */
 export const statusUrl = (id: number, handle: string) =>
