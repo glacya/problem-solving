@@ -28,8 +28,11 @@ def with_header(code, lang, p):
     """solution/ 에 넣을 때 맨 위에 문제 정보 주석을 붙인다. 제출본(.submitted.*)은 그대로 둔다.
 
     Python 은 shebang 과 인코딩 선언이 첫 두 줄 안에 있어야 하므로 그 다음에 넣는다.
+    주석이 없는 언어(Text)는 주석을 붙이면 제출한 답이 바뀌므로 그대로 둔다.
     """
     c = SOURCE_LANGS.get(lang, ("", "//"))[1]
+    if c is None:
+        return code
     info = [
         f"{c} BOJ {p['id']} - {p['title']}",
         f"{c} 난이도: {history.tier_name(p['level'])}",

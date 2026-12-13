@@ -18,7 +18,7 @@ KST = ZoneInfo("Asia/Seoul")
 _MIME = {
     "text/x-c++src": "cpp", "text/x-csrc": "c", "text/x-python": "py", "text/x-java": "java",
     "text/x-kotlin": "kt", "text/x-rustsrc": "rs", "text/x-go": "go", "text/javascript": "js",
-    "text/x-csharp": "cs", "text/x-ruby": "rb", "text/x-swift": "swift",
+    "text/x-csharp": "cs", "text/x-ruby": "rb", "text/x-swift": "swift", "text/plain": "txt",
 }
 
 
@@ -28,7 +28,7 @@ def lang_ext(name, mime=""):
     rules = [
         (r"^C\+\+", "cpp"), (r"^C#", "cs"), (r"^C(\d+|2x)?\b(?![+#])", "c"), (r"python|pypy", "py"),
         (r"^java(?!script)", "java"), (r"kotlin", "kt"), (r"^rust", "rs"), (r"^go\b", "go"),
-        (r"node\.?js|javascript", "js"), (r"^ruby", "rb"), (r"^swift", "swift"),
+        (r"node\.?js|javascript", "js"), (r"^ruby", "rb"), (r"^swift", "swift"), (r"^text$", "txt"),
     ]
     for pat, ext in rules:
         if re.search(pat, n, re.I):
