@@ -170,6 +170,8 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transpare
 .result-WA .result-status, .result-RE .result-status, .result-TLE .result-status { color: var(--bad); }
 .io { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; padding: 0 12px 12px; }
 .io pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0; max-height: 240px; overflow: auto; }
+.io-stderr { grid-column: 1 / -1; }                 /* 디버그 출력은 길어서 한 줄 전체로 */
+.io .io-stderr pre { max-height: 480px; }
 
 /* 메모 */
 .with-aside { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }

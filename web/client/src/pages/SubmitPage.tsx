@@ -291,7 +291,7 @@ function ResultRow({ t, limitMs }: { t: TestResult; limitMs: number }) {
             <pre>{t.output}</pre>
           </div>
           {t.stderr && (
-            <div>
+            <div className="io-stderr">
               <h4>stderr</h4>
               <pre>{t.stderr}</pre>
             </div>
