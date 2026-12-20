@@ -1,6 +1,6 @@
 // BOJ 13012 - 접미사 배열 1
 // 난이도: Platinum IV
-// 푼 날짜: 2026-12-20
+// 푼 날짜: 2026-12-21
 // https://www.acmicpc.net/problem/13012
 
 #include <bits/stdc++.h>
