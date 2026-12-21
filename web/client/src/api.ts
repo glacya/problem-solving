@@ -217,7 +217,7 @@ export const api = {
   sync: () =>
     call<{ solved: { id: number; title: string; solvedAt: string; hasSource: boolean }[] }>("/sync", { body: {} }),
   missing: (refresh = false) => call<Missing>(`/backfill/missing${refresh ? "?refresh=true" : ""}`),
-  parsePage: (html: string) => call<BojPage>("/backfill/parse", { body: { html } }),
+  parsePage: (html: string, hint?: number) => call<BojPage>("/backfill/parse", { body: { html, hint: hint ?? null } }),
   backfillInfo: (id: number) => call<BackfillInfo>(`/backfill/${id}`),
   backfill: (id: number, date: string, lang: string, code: string) =>
     call<{ id: number; path: string; history: string; historyFiles: string[] }>(`/backfill/${id}`, {

@@ -4,7 +4,7 @@
 
 페이지 구조 (2026-11 기준):
     <textarea name="source" data-mime="text/x-c++src">코드</textarea>
-    표 한 줄: 제출 번호 | 아이디 | 문제(/problem/<번호>) | 문제 제목 | 결과(span.result-ac 등) | 메모리 | 시간 | 언어 |
+    표 한 줄: 제출 번호 | 아이디 | 문제(/problem/<번호>, 대회 중 제출이면 /contest/problem/<대회>/<순서>) | 문제 제목 | 결과(span.result-ac 등) | 메모리 | 시간 | 언어 |
              코드 길이 | 제출한 시간(<a title="YYYY-MM-DD HH:MM:SS" data-timestamp="유닉스 초">2년 전</a>)
     BOJ 의 툴팁 스크립트가 돌고 난 DOM(북마클릿)에서는 title 이 data-original-title 로 옮겨져 있다.
 """
@@ -57,7 +57,7 @@ def parse(page):
     mime = _attr(m.group(1), "data-mime") or ""
 
     rows = re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.S | re.I)
-    row = next((r for r in rows if re.search(r'href=["\']/problem/\d+', r)), None)
+    row = next((r for r in rows if re.search(r'href=["\']/(?:contest/)?problem/\d+', r)), None)
     if row is None:
         return None
     cells = re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S | re.I)
@@ -67,7 +67,11 @@ def parse(page):
         i = heads.index(label) if label in heads else fallback
         return cells[i] if i < len(cells) else ""
 
-    pid = int(re.search(r'href=["\']/problem/(\d+)', row).group(1))
+    # 대회 중 제출은 문제 칸이 /contest/problem/<대회>/<순서> ("A") 링크라 BOJ 번호가 페이지에 없다.
+    # 그때는 problemId 를 None 으로 두고, 호출하는 쪽(backfill.parse_page)이 제목과 힌트로 찾는다.
+    pm = re.search(r'href=["\']/problem/(\d+)', row)
+    cm = re.search(r'href=["\']/contest/problem/(\d+)/(\d+)', row)
+    pid = int(pm.group(1)) if pm else None
     date = ""
     tm = re.search(r"<a\b[^>]*(?:data-timestamp|title|data-original-title)\s*=[^>]*>", row, re.S)
     if tm:
@@ -83,6 +87,7 @@ def parse(page):
         "submissionId": int(sid) if sid.isdigit() else None,
         "user": _text(cell("아이디", 1)),
         "problemId": pid,
+        "contest": f"{cm.group(1)}/{cm.group(2)}" if cm and not pm else None,
         "problemTitle": _text(cell("문제 제목", 3)),
         "result": _text(result_cell),
         "accepted": "result-ac" in result_cell,

@@ -57,11 +57,15 @@ export default function BackfillAdd() {
     async (html: string) => {
       let s: BojPage;
       try {
-        s = await api.parsePage(html);
-      } catch {
+        const hint = Number(params.get("id")) || undefined; // 대회 중 제출은 페이지에 번호가 없다
+        s = await api.parsePage(html, hint);
+      } catch (e) {
         setPage(null);
+        const msg = e instanceof Error ? e.message : "";
         setPageError(
-          "BOJ 소스 페이지로 읽을 수 없습니다. 소스 페이지에서 Ctrl+U (페이지 소스 보기) → Ctrl+A → Ctrl+C 한 내용을 붙여넣으세요.",
+          msg.startsWith("대회 제출")
+            ? msg
+            : "BOJ 소스 페이지로 읽을 수 없습니다. 소스 페이지에서 Ctrl+U (페이지 소스 보기) → Ctrl+A → Ctrl+C 한 내용을 붙여넣으세요.",
         );
         return;
       }
@@ -78,7 +82,7 @@ export default function BackfillAdd() {
       setCode(s.code);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [params],
   );
 
   // 입력칸 밖에서 Ctrl+V 해도 페이지로 받는다.

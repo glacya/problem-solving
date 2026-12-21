@@ -152,13 +152,40 @@ def _cached_meta(pid):
         return None
 
 
-def parse_page(page):
-    """붙여넣은 BOJ 소스 페이지 해석 (저장하지 않는다)."""
+def parse_page(page, hint=None):
+    """붙여넣은 BOJ 소스 페이지 해석 (저장하지 않는다).
+
+    hint: 사용자가 보고 있던 문제 번호 (북마클릿은 직전 채점 현황 주소의 problem_id, 추가 화면은 ?id=).
+    대회 중 제출이라 페이지에 BOJ 번호가 없을 때만 쓴다.
+    """
     s = bojsource.parse(page or "")
     if s is None:
         raise BackfillError(400, "BOJ 소스 페이지로 읽을 수 없습니다.")
-    s["warnings"] = _warnings(s)
+    extra = []
+    if s["problemId"] is None:
+        s["problemId"], extra = _resolve_contest(s, hint)
+    s["warnings"] = extra + _warnings(s)
     return s
+
+
+def _resolve_contest(s, hint):
+    """대회 중 제출의 BOJ 번호를 푼 문제 목록의 제목과 hint 로 찾는다. (번호, 경고 목록)."""
+    title = s["problemTitle"]
+    try:
+        cands = [m["id"] for m in solved_list()[0] if m["title"] == title]
+    except (BackfillError, solvedac.ApiError):
+        cands = []
+    cands += [p["id"] for p in db.list_all()
+              if p["status"] == "solved" and p["title"] == title and p["id"] not in cands]
+    if hint in cands:
+        return hint, []
+    if len(cands) == 1:
+        return cands[0], []
+    if hint and not cands:       # 제목으로 확인하지 못했다 (solved.ac 제목과 대회 제목이 다른 경우 등)
+        return hint, [f"대회 제출이라 문제 번호가 페이지에 없습니다. 보던 문제 {hint}번으로 저장합니다 (제목 '{title}' 으로는 확인하지 못했습니다)."]
+    which = f" (후보: {', '.join(map(str, cands))})" if cands else ""
+    raise BackfillError(400, f"대회 제출(/contest/problem/{s['contest']})이라 문제 번호가 페이지에 없고, "
+                             f"제목 '{title}' 으로도 정하지 못했습니다{which}. 소스 추가 화면에서 번호를 넣으세요.")
 
 
 def _warnings(s):
@@ -175,13 +202,13 @@ def _warnings(s):
     return w
 
 
-def from_page(page, confirm=False):
+def from_page(page, confirm=False, hint=None):
     """북마클릿: 소스 페이지를 해석해 바로 저장하고, 다음 문제를 알려 준다.
 
     {'saved': {...}} 또는 확인이 필요하면 {'confirm': [사유...]} (confirm=True 로 다시 보내면 저장).
     언어나 날짜를 모르면 저장할 수 없다.
     """
-    s = parse_page(page)
+    s = parse_page(page, hint)
     w = s["warnings"]
     if s["ext"] not in SOURCE_LANGS or not s["date"]:
         raise BackfillError(400, " ".join(w) + " 소스 추가 화면에서 직접 넣으세요.")

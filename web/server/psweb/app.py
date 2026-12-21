@@ -440,13 +440,14 @@ def backfill_next(after: int = 0):
 class Page(BaseModel):
     html: str
     confirm: bool = False
+    hint: int | None = None     # 보던 문제 번호 (대회 중 제출이라 페이지에 번호가 없을 때만 쓴다)
 
 
 @app.post("/api/backfill/parse")
 @api_error
 def backfill_parse(body: Page):
     """붙여넣은 BOJ 소스 페이지 해석 (저장하지 않는다)."""
-    return backfill.parse_page(body.html)
+    return backfill.parse_page(body.html, body.hint)
 
 
 @app.post("/api/backfill/page")
@@ -455,7 +456,7 @@ def backfill_page(body: Page):
     """북마클릿: BOJ 소스 페이지를 받아 바로 저장하고 다음 문제를 알려 준다."""
     if len(body.html) > 3_000_000:
         raise HTTPException(413, "페이지가 너무 큽니다.")
-    return backfill.from_page(body.html, body.confirm)
+    return backfill.from_page(body.html, body.confirm, body.hint)
 
 
 @app.get("/api/backfill/{pid}")
