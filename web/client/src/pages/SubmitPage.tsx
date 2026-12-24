@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   useDetail,
   useProblemMutation,
   useSettings,
+  useSpj,
   type JudgeResult,
   type Lang,
   type Problem,
@@ -89,7 +90,7 @@ function Steps({ p, lang, bojLang }: { p: Problem; lang: Lang; bojLang: string }
   const id = p.id;
   // VSCode 에서 고치고 돌아오면(창 포커스) 번들을 다시 만든다.
   const bundle = useQuery({ queryKey: ["bundle", id, lang], queryFn: () => api.bundle(id, lang), refetchOnWindowFocus: true });
-  const judge = useMutation({ mutationFn: () => api.judge(id, lang) });
+  const judge = useJudge(id, lang);
   const submit = useProblemMutation(() => api.submit(id, lang));
   const check = useProblemMutation(() => api.check(id));
   const markSolved = useProblemMutation(() => api.markSolved(id, lang));
@@ -99,7 +100,7 @@ function Steps({ p, lang, bojLang }: { p: Problem; lang: Lang; bojLang: string }
   // (확인 자체는 서버가 한다: 탭을 닫아도, 서버를 재시작해도 이어진다.) 같은 키라 위의 useDetail 캐시를 갱신한다.
   useQuery({ queryKey: ["problem", id], queryFn: () => api.detail(id), refetchInterval: p.watching ? 10_000 : false });
 
-  const allPass = judge.data && judge.data.compile.ok && judge.data.results.every((r) => r.status === "PASS" || r.status === "SKIP");
+  const allPass = judge.data && judge.data.done && judge.data.compile.ok && judge.data.results.every((r) => r.status === "PASS" || r.status === "SKIP");
 
   return (
     <>
@@ -108,13 +109,18 @@ function Steps({ p, lang, bojLang }: { p: Problem; lang: Lang; bojLang: string }
           <h2>
             <span className="step">1</span> 테스트
           </h2>
-          <button className="btn btn-primary" onClick={() => judge.mutate()} disabled={judge.isPending}>
-            {judge.isPending ? "실행 중..." : "테스트 실행"}
+          <button className="btn btn-primary" onClick={judge.run} disabled={judge.isPending}>
+            {judge.isPending
+              ? judge.data
+                ? `실행 중... (${judge.data.results.length}/${judge.data.tests.length})`
+                : "컴파일 중..."
+              : "테스트 실행"}
           </button>
         </div>
         <p className="muted small">
           제출할 번들 그대로 컴파일해 <code>inputs/</code> 의 모든 입력을 돌립니다. 줄 끝 공백 1개와 파일 끝 빈 줄 1개는 허용합니다.
         </p>
+        <SpjInfo id={id} />
         {judge.data && <JudgeView r={judge.data} />}
         <ErrorBox error={judge.error} />
       </section>
@@ -150,7 +156,7 @@ function Steps({ p, lang, bojLang }: { p: Problem; lang: Lang; bojLang: string }
         </div>
         <p className="small">
           지금의 번들을 제출본으로 저장하고 클립보드에 복사한 뒤 BOJ 제출 페이지를 엽니다. 언어는 <b>{bojLang}</b>를 고르세요.
-          {judge.data && !allPass && <span className="warn"> 테스트를 통과하지 못했습니다.</span>}
+          {judge.data?.done && !allPass && <span className="warn"> 테스트를 통과하지 못했습니다.</span>}
         </p>
         <button
           className="btn btn-primary"
@@ -235,6 +241,109 @@ function Steps({ p, lang, bojLang }: { p: Problem; lang: Lang; bojLang: string }
   );
 }
 
+const MODE_LABEL = { exact: "보통 비교", float: "실수 오차 허용 비교", checker: "자동 생성 체커" } as const;
+
+/** 스페셜 저지 문제의 로컬 채점 방식. 서버가 문제를 받을 때 백그라운드로 만든다 (그동안은 보통 비교). */
+function SpjInfo({ id }: { id: number }) {
+  const spj = useSpj(id);
+  const qc = useQueryClient();
+  const regen = useMutation({
+    mutationFn: () => api.regenerateSpj(id),
+    onSuccess: (data) => qc.setQueryData(["spj", id], data),
+  });
+  const s = spj.data;
+  if (!s || s.status === "none") return null;
+
+  const redo = (
+    <button className="btn btn-ghost" disabled={regen.isPending || s.status === "pending"} onClick={() => regen.mutate()}>
+      다시 만들기
+    </button>
+  );
+  let body;
+  if (s.status === "off") body = <>자동 체커가 꺼져 있어(<code>SPJ=0</code>) 보통 비교로 채점합니다.</>;
+  else if (s.status === "pending") body = <>채점 방식을 만드는 중... 그동안은 보통 비교로 채점합니다.</>;
+  else if (s.status === "error")
+    body = (
+      <>
+        채점 방식을 만들지 못해 보통 비교로 채점합니다. {redo}
+        <div className="muted">{s.error}</div>
+      </>
+    );
+  else
+    body = (
+      <>
+        {s.kind === "checker" ? (
+          <>
+            <b>자동 생성 체커</b>로 채점합니다 (
+            <a href={s.editorUri} title={s.checkerPath}>
+              checker.py
+            </a>
+            ).
+          </>
+        ) : s.kind === "float" ? (
+          <>
+            <b>실수 오차를 허용</b>해 채점합니다: 절대 {s.abs}
+            {s.rel != null && <>, 상대 {s.rel}</>}.
+          </>
+        ) : s.kind === "unsupported" ? (
+          <>로컬에서 판정할 수 없는 방식이라 보통 비교로 채점합니다 ({s.reason}).</>
+        ) : (
+          <>출력이 하나로 정해져 보통 비교로 채점합니다.</>
+        )}{" "}
+        {redo}
+        {s.note && <div className="muted">근거: {s.note}</div>}
+        {s.caution && <div className="muted">한계: {s.caution}</div>}
+        {s.checks && s.checks.length > 0 && (
+          <details className="muted">
+            <summary>서버가 확인한 것 {s.checks.length}개</summary>
+            <ul>
+              {s.checks.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <div className="warn">자동으로 만든 채점 방식이라 틀릴 수 있습니다. 로컬 결과는 참고용이고, 최종 판정은 BOJ에서 확인하세요.</div>
+      </>
+    );
+  return (
+    <div className="spj small">
+      <span className="badge">스페셜 저지</span> {body}
+      <ErrorBox error={regen.error ?? spj.error} />
+    </div>
+  );
+}
+
+/** 테스트 실행. 서버가 테스트 하나를 끝낼 때마다 data 가 늘어난다.
+ *  (결과는 화면에만 둔다. 출력 파일은 서버가 answers/ 에 남긴다.) */
+function useJudge(id: number, lang: Lang) {
+  const [data, setData] = useState<JudgeResult | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [isPending, setPending] = useState(false);
+  const ctrl = useRef<AbortController | null>(null);
+
+  // 언어를 바꾸거나 페이지를 떠나면 진행 중인 채점을 끊고 결과를 지운다.
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    return () => ctrl.current?.abort();
+  }, [id, lang]);
+
+  const run = () => {
+    ctrl.current?.abort();
+    const c = new AbortController();
+    ctrl.current = c;
+    setData(null);
+    setError(null);
+    setPending(true);
+    api
+      .judge(id, lang, (r) => !c.signal.aborted && setData(r), c.signal)
+      .catch((e: Error) => !c.signal.aborted && setError(e))
+      .finally(() => ctrl.current === c && setPending(false));
+  };
+  return { data, error, isPending, run };
+}
+
 function JudgeView({ r }: { r: JudgeResult }) {
   if (!r.compile.ok)
     return (
@@ -246,17 +355,30 @@ function JudgeView({ r }: { r: JudgeResult }) {
   const pass = r.results.filter((x) => x.status === "PASS").length;
   const skip = r.results.filter((x) => x.status === "SKIP").length;
   const fail = r.results.length - pass - skip;
+  const waiting = r.done ? [] : r.tests.slice(r.results.length);
   return (
     <>
-      <p className={`summary ${fail ? "bad" : "good"}`}>
+      <p className={`summary ${fail ? "bad" : r.done ? "good" : ""}`}>
         {fail ? `${fail} failed, ` : ""}
-        {pass} passed{skip ? `, ${skip} skipped` : ""} · 제한 {r.limitMs} ms
+        {pass} passed{skip ? `, ${skip} skipped` : ""}
+        {!r.done && ` · ${r.results.length}/${r.tests.length} 실행 중`} · 제한 {r.limitMs} ms
+        {r.mode && r.mode !== "exact" && ` · ${MODE_LABEL[r.mode]}`}
       </p>
-      <ul className="results">
-        {r.results.map((t) => (
-          <ResultRow key={t.name} t={t} limitMs={r.limitMs} />
-        ))}
-      </ul>
+      {r.tests.length > 0 && (
+        <ul className="results">
+          {r.results.map((t) => (
+            <ResultRow key={t.name} t={t} limitMs={r.limitMs} />
+          ))}
+          {waiting.map((name, i) => (
+            <li key={name} className="result result-WAIT">
+              <div className="result-head">
+                <span className="result-status">{i === 0 ? "RUN" : "WAIT"}</span>
+                <span className="result-name">{name}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

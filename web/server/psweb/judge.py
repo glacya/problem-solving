@@ -1,7 +1,9 @@
 """번들한 풀이를 문제 폴더의 inputs/ 에 돌려 채점한다.
 
 판정: PASS · WA · RE · TLE · CE · SKIP(정답 파일 없음. 런타임 에러와 강제 종료는 정답이 없어도 실패)
+      · CHK(스페셜 저지 체커가 죽거나 시간 초과. 출력의 정답 여부는 모른다)
 비교: 줄 끝 공백/탭 1개, 파일 끝 빈 줄 1개, 마지막 개행 유무, CRLF 는 무시한다 (대부분의 OJ 와 같이).
+      스페셜 저지 문제는 spj.mode 에 따라 실수 오차 비교(float)나 자동 생성 체커(checker)로 판정한다.
 시간: 시간 제한을 넘기면 TLE, 제한의 5배(최소 5초)에서 강제 종료한다.
 """
 import os
@@ -15,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import spj
 from .config import env
 
 
@@ -114,12 +117,37 @@ def cxx():
     return env("CXX") or shutil.which("g++-14") or "g++"
 
 
-def judge(pdir: Path, code: str, lang: str, tl_ms: int):
+def _check(mode, in_path, exp_path, out_path):
+    """정답이면 None, 아니면 (판정, 이유)."""
+    expected = exp_path.read_text(encoding="utf-8", errors="replace")
+    got = out_path.read_text(encoding="utf-8", errors="replace")
+    if mode["kind"] == "float":
+        msg = spj.compare_float(expected, got, mode.get("abs"), mode.get("rel"))
+        return ("WA", msg) if msg else None
+    if mode["kind"] == "checker":
+        rc, msg = spj.run_checker(Path(mode["path"]), in_path, exp_path, out_path)
+        if rc == 0:
+            return None
+        if rc == 1:
+            return "WA", f"체커: {msg}" if msg else "체커가 오답으로 판정"
+        return "CHK", f"체커 오류 ({rc}): {msg}"
+    msg = compare(expected, got)
+    return ("WA", msg) if msg else None
+
+
+def judge(pdir: Path, code: str, lang: str, tl_ms: int, mode=None):
+    """채점 진행을 이벤트로 하나씩 낸다 (화면이 끝난 테스트부터 바로 보여 주도록).
+
+    {"type": "compile", "lang", "limitMs", "mode", "compile": {...}, "tests": [이름...]}  컴파일이 끝나면 (실패하면 tests 는 [])
+    {"type": "result", ...테스트 결과}                                           테스트 하나가 끝날 때마다, tests 순서대로
+    {"type": "done"}                                                             마지막
+    """
+    mode = mode or {"kind": "exact"}
     inputs, outputs, answers = pdir / "inputs", pdir / "outputs", pdir / "answers"
     answers.mkdir(exist_ok=True)
     kill_s = max(5.0, tl_ms * 5 / 1000)
     work = Path(tempfile.mkdtemp())
-    res = {"lang": lang, "limitMs": tl_ms, "results": []}
+    res = {"type": "compile", "lang": lang, "limitMs": tl_ms, "mode": mode["kind"], "tests": []}
     try:
         if lang == "cpp":
             (work / "main.cpp").write_text(code, encoding="utf-8")
@@ -135,10 +163,12 @@ def judge(pdir: Path, code: str, lang: str, tl_ms: int):
             c = subprocess.run([sys.executable, "-m", "py_compile", str(work / "main.py")], capture_output=True, text=True)
             res["compile"] = {"ok": c.returncode == 0, "ms": 0, "log": c.stderr[-8000:]}
             cmd = [os.environ.get("PS_PYTHON", shutil.which("python3") or sys.executable), str(work / "main.py")]
-        if not res["compile"]["ok"]:
-            return res
+        names = []
+        if res["compile"]["ok"] and inputs.is_dir():
+            names = sorted((p.stem for p in inputs.glob("*.in")), key=_order)
+        res["tests"] = names
+        yield res
 
-        names = sorted((p.stem for p in inputs.glob("*.in")), key=_order) if inputs.is_dir() else []
         for name in names:
             exp_path, out_path = outputs / f"{name}.out", answers / f"{name}.out"
             rc, ms, mem, err = _run(cmd, inputs / f"{name}.in", out_path, kill_s)
@@ -149,18 +179,17 @@ def judge(pdir: Path, code: str, lang: str, tl_ms: int):
                 status, reason = "RE", _exit_reason(rc)
             elif not exp_path.exists():
                 status = "SKIP"
-            elif msg := compare(exp_path.read_text(encoding="utf-8", errors="replace"),
-                                out_path.read_text(encoding="utf-8", errors="replace")):
-                status, reason = "WA", msg
+            elif bad := _check(mode, inputs / f"{name}.in", exp_path, out_path):
+                status, reason = bad
             elif ms > tl_ms:
                 status, reason = "TLE", f"{ms} ms > 제한 {tl_ms} ms (출력은 정답)"
-            res["results"].append({
-                "name": name, "status": status, "ms": ms, "memKb": mem, "reason": reason,
+            yield {
+                "type": "result", "name": name, "status": status, "ms": ms, "memKb": mem, "reason": reason,
                 "input": (inputs / f"{name}.in").read_text(encoding="utf-8", errors="replace")[:4000],
                 "expected": exp_path.read_text(encoding="utf-8", errors="replace")[:4000] if exp_path.exists() else None,
                 "output": out_path.read_text(encoding="utf-8", errors="replace")[:4000],
                 "stderr": err,
-            })
+            }
+        yield {"type": "done"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return res

@@ -43,6 +43,11 @@ export default function ProblemPage() {
               <span className="muted small">
                 {p.time_limit} · {p.memory_limit}
               </span>
+              {st?.labels?.map((lb) => (
+                <span key={lb.key} className="badge">
+                  {lb.name}
+                </span>
+              ))}
               <a className="small" href={`https://www.acmicpc.net/problem/${p.id}`} target="_blank" rel="noreferrer">
                 BOJ에서 보기 ↗
               </a>

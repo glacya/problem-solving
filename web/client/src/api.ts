@@ -36,8 +36,31 @@ export interface Statement {
   title: string;
   timeLimit: string;
   memoryLimit: string;
+  labels?: Label[]; // 예전에 받은 지문에는 없다
   sections: { key: string; name: string; html: string; text: string }[];
   samples: { input: string; output: string }[];
+}
+
+/** BOJ 가 제목 옆에 붙이는 라벨 (spj: 스페셜 저지, subtask: 서브태스크, ...) */
+export interface Label {
+  key: string;
+  name: string;
+}
+
+/** 스페셜 저지 문제의 로컬 채점 방식 (서버가 백그라운드로 에이전트에게 만들게 한다). 자동 생성이라 틀릴 수 있다. */
+export interface Spj {
+  status: "none" | "off" | "pending" | "done" | "error"; // none: 스페셜 저지가 아님, off: .env 의 SPJ=0
+  labels: Label[];
+  kind?: "exact" | "float" | "checker" | "unsupported";
+  abs?: number;
+  rel?: number | null;
+  note?: string; // 근거가 된 지문 문장
+  caution?: string; // 체커가 놓칠 수 있는 점
+  reason?: string; // unsupported 이유
+  checks?: string[]; // 서버가 확인한 것
+  checkerPath?: string;
+  editorUri?: string;
+  error?: string;
 }
 
 /** 영어·한국어가 아닌 지문의 한국어 번역 (서버가 백그라운드로 만든다). 예제는 번역하지 않는다. */
@@ -118,7 +141,7 @@ export interface Bundle {
 
 export interface TestResult {
   name: string;
-  status: "PASS" | "WA" | "RE" | "TLE" | "SKIP";
+  status: "PASS" | "WA" | "RE" | "TLE" | "SKIP" | "CHK"; // CHK: 스페셜 저지 체커가 죽음 (정답 여부 모름)
   ms: number;
   memKb: number;
   reason: string;
@@ -131,9 +154,66 @@ export interface TestResult {
 export interface JudgeResult {
   lang: Lang;
   limitMs: number;
+  mode: "exact" | "float" | "checker"; // 이번 채점에 쓴 비교 방식
   compile: { ok: boolean; ms: number; log: string };
-  results: TestResult[];
+  tests: string[]; // 돌릴 테스트 이름 (실행 순서)
+  results: TestResult[]; // 끝난 것만, tests 순서대로 늘어난다
+  done: boolean;
   bundle?: { lines: number; bytes: number; used: string[] };
+}
+
+/** /judge 가 NDJSON 으로 한 줄씩 보내는 채점 진행 이벤트 */
+type JudgeEvent =
+  | ({ type: "compile" } & Omit<JudgeResult, "results" | "done">)
+  | ({ type: "result" } & TestResult)
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+/** 채점을 시작하고, 이벤트가 올 때마다 지금까지의 결과로 onUpdate 를 부른다. */
+async function judgeStream(id: number, lang: Lang, onUpdate: (r: JudgeResult) => void, signal?: AbortSignal) {
+  const res = await fetch(`/api/problems/${id}/judge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lang }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+  }
+  if (!(res.headers.get("Content-Type") ?? "").includes("ndjson"))
+    // 화면과 서버의 빌드가 어긋난 경우 (예전 서버가 JSON 하나로 답함)
+    throw new ApiError("서버가 예전 형식으로 답했습니다. ./setup.sh 로 빌드하고 ./ps.sh restart 후 새로고침하세요.");
+  let cur: JudgeResult | null = null;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const ev = JSON.parse(line) as JudgeEvent;
+    if (ev.type === "error") throw new ApiError(ev.message);
+    if (ev.type === "compile") {
+      const { type: _, ...rest } = ev;
+      cur = { ...rest, results: [], done: false };
+    } else if (!cur) {
+      return;
+    } else if (ev.type === "result") {
+      const { type: _, ...t } = ev;
+      cur = { ...cur, results: [...cur.results, t] };
+    } else {
+      cur = { ...cur, done: true };
+    }
+    onUpdate(cur);
+  };
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    const lines = buf.split("\n");
+    buf = lines.pop() ?? "";
+    lines.forEach(handle);
+  }
+  handle(buf);
+  if (!cur || !(cur as JudgeResult).done) throw new ApiError("채점이 중간에 끊겼습니다.");
 }
 
 /** 개념 위키: concepts/index.md 의 개념 하나. summary 는 문서의 한 줄 요약 (문서가 없으면 ""). */
@@ -187,6 +267,8 @@ export const api = {
   detail: (id: number) => call<Detail>(`/problems/${id}`),
   translation: (id: number) => call<Translation>(`/problems/${id}/translation`),
   retranslate: (id: number) => call<Translation>(`/problems/${id}/translate`, { body: {} }),
+  spj: (id: number) => call<Spj>(`/problems/${id}/spj`),
+  regenerateSpj: (id: number) => call<Spj>(`/problems/${id}/spj`, { body: {} }),
   draw: (n: number, query?: string) =>
     call<{ query: string; added: Problem[]; failed: { id: number; error: string }[] }>("/draw", { body: { n, query } }),
   add: (id: number) => call<Problem>("/problems", { body: { id } }),
@@ -198,7 +280,7 @@ export const api = {
   openEditor: (id: number, lang: Lang) =>
     call<{ opened: boolean; editorUri: string; path: string }>(`/problems/${id}/open-editor`, { body: { lang } }),
   bundle: (id: number, lang: Lang) => call<Bundle>(`/problems/${id}/bundle?lang=${lang}`),
-  judge: (id: number, lang: Lang) => call<JudgeResult>(`/problems/${id}/judge`, { body: { lang } }),
+  judge: judgeStream,
   submit: (id: number, lang: Lang) => call<Bundle & { submitUrl: string }>(`/problems/${id}/submit`, { body: { lang } }),
   check: (id: number) =>
     call<{ solved: boolean; message?: string; problem: Problem; commit?: { ok: boolean; log: string } }>(
@@ -253,6 +335,14 @@ export const useTranslation = (id: number) =>
   useQuery({
     queryKey: ["translation", id],
     queryFn: () => api.translation(id),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 3000 : false),
+  });
+
+/** 스페셜 저지 채점 방식. 만드는 중이면 3초마다 다시 받는다. */
+export const useSpj = (id: number) =>
+  useQuery({
+    queryKey: ["spj", id],
+    queryFn: () => api.spj(id),
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 3000 : false),
   });
 

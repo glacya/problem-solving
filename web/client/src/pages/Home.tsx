@@ -188,7 +188,7 @@ function ProblemList({ title, empty, items, startLabel }: { title: string; empty
 
 function DrawCard() {
   const settings = useSettings();
-  const [n, setN] = useState(3);
+  const [n, setN] = useState(1);
   const [query, setQuery] = useState("");
   const [byId, setById] = useState("");
   const draw = useProblemMutation((a: { n: number; query: string }) => api.draw(a.n, a.query || undefined));

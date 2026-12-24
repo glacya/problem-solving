@@ -1,7 +1,7 @@
 """BOJ 문제 페이지를 가져와 문제 작업 폴더에 저장한다.
 
 problems/<번호>/
-    statement.json          웹 페이지용: 제목, 제한, 섹션별 HTML(정리됨), 예제
+    statement.json          웹 페이지용: 제목, 제한, 라벨(스페셜 저지 등), 섹션별 HTML(정리됨, 서브태스크 포함), 예제
     problem.md              VSCode 에서 읽는 지문 (티어/태그는 넣지 않는다)
     inputs/sample{k}.in     예제 입력
     outputs/sample{k}.out   예제 출력
@@ -11,6 +11,7 @@ BOJ 는 공식 API 가 없고, /problem/<번호> 는 robots.txt 에서 허용된
 import html
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -23,6 +24,7 @@ SECTIONS = [("description", "문제"), ("input", "입력"), ("output", "출력")
 VOID = {"br", "img", "hr", "meta", "link", "input", "col", "area", "base", "source", "wbr"}
 DROP = {"script", "style", "iframe", "object", "embed", "form", "button"}
 _last_request = [0.0]
+_request_lock = threading.Lock()      # 백그라운드 작업(spj.py)도 받으므로 간격은 스레드 사이에서도 지킨다
 
 
 class BojError(Exception):
@@ -71,7 +73,7 @@ class Capture(HTMLParser):
         if tag in VOID:
             return
         cap = a.get("id")
-        cap = cap if cap and (cap in self.want or re.fullmatch(r"sample-(input|output)-\d+", cap)) else None
+        cap = cap if cap and (cap in self.want or re.fullmatch(r"sample-(input|output)-\d+|problem_subtask\d+", cap)) else None
         self.stack.append((tag, cap))
         if cap:
             self.html[cap], self.text[cap] = [], []
@@ -124,10 +126,11 @@ def clean_text(s):
 
 
 def download(pid):
-    wait = 1.0 - (time.monotonic() - _last_request[0])     # BOJ 에 연속 요청을 보내지 않는다
-    if wait > 0:
-        time.sleep(wait)
-    _last_request[0] = time.monotonic()
+    with _request_lock:
+        wait = 1.0 - (time.monotonic() - _last_request[0])     # BOJ 에 연속 요청을 보내지 않는다
+        if wait > 0:
+            time.sleep(wait)
+        _last_request[0] = time.monotonic()
     req = urllib.request.Request(f"https://www.acmicpc.net/problem/{pid}",
                                  headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
     try:
@@ -154,6 +157,20 @@ def parse(doc):
         vals = [c.strip() for c in rows[1].split("|") if c.strip()]
         info = dict(zip(heads, vals))
 
+    # 제목 옆 라벨: <span class="problem-label problem-label-spj">스페셜 저지</span> (서브태스크, 부분 점수 등)
+    head = re.search(r'id="problem_title".*?</h1>', doc, re.S)
+    labels = [{"key": k, "name": clean_text(html.unescape(n))}
+              for k, n in re.findall(r'<span class="problem-label problem-label-([\w-]+)"[^>]*>([^<]*)</span>',
+                                     head.group() if head else "")]
+
+    # 서브태스크는 problem_subtask1.. 에 조건이, 그 위 제목(h2)에 점수가 있다. 제한 다음에 둔다.
+    keys = [(k, n) for k, n in SECTIONS if k != "hint"]
+    for num in sorted({int(m) for m in re.findall(r"problem_subtask(\d+)", " ".join(H))}):
+        m = re.search(rf'<section id="subtask{num}".*?<h2>(.*?)</h2>', doc, re.S)
+        name = clean_text(html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))) if m else ""
+        keys.append((f"subtask{num}", name or f"서브태스크 {num}"))
+    keys += [(k, n) for k, n in SECTIONS if k == "hint"]
+
     samples = []
     k = 1
     while f"sample-input-{k}" in T:
@@ -165,9 +182,10 @@ def parse(doc):
         "title": title,
         "timeLimit": info.get("시간 제한", ""),
         "memoryLimit": info.get("메모리 제한", ""),
+        "labels": labels,
         "sections": [{"key": key, "name": name, "html": H.get(f"problem_{key}", ""),
                       "text": clean_text(T.get(f"problem_{key}", ""))}
-                     for key, name in SECTIONS if clean_text(T.get(f"problem_{key}", ""))],
+                     for key, name in keys if clean_text(T.get(f"problem_{key}", ""))],
         "samples": samples,
     }
 
@@ -200,6 +218,8 @@ def write_md(pid, st, tr=None):
         md.append(f"- 시간 제한: {st['timeLimit']}")
     if st["memoryLimit"]:
         md.append(f"- 메모리 제한: {st['memoryLimit']}")
+    if st.get("labels"):
+        md.append(f"- 채점: {', '.join(lb['name'] for lb in st['labels'])}")
     md.append("")
     if tr:
         for s in tr["sections"]:

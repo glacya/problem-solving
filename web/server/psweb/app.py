@@ -5,14 +5,16 @@
 127.0.0.1 에서만 쓰는 개인용 서버다. 다른 사이트가 이 서버로 요청을 보내지 못하도록
 Host / Origin 을 확인하고, 상태를 바꾸는 요청은 JSON 만 받는다.
 """
+import json
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import backfill, boj, cleanup, concepts, gitops, bundle, db, judge, solvedac, translate, watcher, winproc, workspace
+from . import backfill, boj, cleanup, concepts, gitops, bundle, db, judge, solvedac, spj, translate, watcher, winproc, workspace
 from .config import CLIENT_DIST, LANGS, SOURCE_LANGS, default_query, env, normalize_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -103,6 +105,7 @@ def add_problem(pid, meta=None, source="", presolved=None):
     """BOJ 에서 지문을 받고(캐시 우선) 기록에 넣는다. solved.ac 메타가 없으면 따로 받는다."""
     st = boj.fetch(pid)
     translate.ensure(pid, st)      # 영어·한국어가 아니면 백그라운드로 번역한다
+    spj.ensure(pid, st)            # 스페셜 저지면 백그라운드로 채점 방식을 만든다 (기다리지 않는다)
     if meta is None:
         try:
             meta = solvedac.problem(pid) or {}
@@ -247,6 +250,35 @@ def retry_translation(pid: int):
     return translate.status(pid, st)
 
 
+@app.get("/api/problems/{pid}/spj")
+def get_spj(pid: int):
+    """스페셜 저지 채점 방식. 필요한데 아직 없으면(서버가 도중에 꺼졌던 경우, 예전에 받은 지문 등) 여기서 시작한다."""
+    need(pid)
+    st = boj.load(pid)
+    spj.ensure(pid, st)
+    return _spj_status(pid, st)
+
+
+def _spj_status(pid, st):
+    res = spj.status(pid, st)
+    if res.get("checkerPath"):
+        res["editorUri"] = workspace.editor_uri(Path(res["checkerPath"]))
+    return res
+
+
+@app.post("/api/problems/{pid}/spj")
+def regenerate_spj(pid: int):
+    """채점 방식을 다시 만든다 (있어도)."""
+    need(pid)
+    st = boj.load(pid)
+    if not spj.enabled():
+        raise HTTPException(400, ".env 의 SPJ=0 으로 꺼져 있습니다.")
+    if not (spj.needed(st) or spj.stale(st)):
+        raise HTTPException(400, "스페셜 저지 문제가 아닙니다.")
+    spj.ensure(pid, st, force=True)
+    return _spj_status(pid, st)
+
+
 class Status(BaseModel):
     status: str
     reason: str | None = None
@@ -298,7 +330,9 @@ def start(pid: int, body: Lang):
     need(pid)
     lang = need_lang(body.lang)
     if boj.load(pid) is None:
-        translate.ensure(pid, boj.fetch(pid))
+        st = boj.fetch(pid)
+        translate.ensure(pid, st)
+        spj.ensure(pid, st)
     path = workspace.ensure_source(pid, lang)
     fields = {"language": lang}
     if need(pid)["presolved"] is None and env("BOJ_HANDLE"):
@@ -336,13 +370,27 @@ def get_bundle(pid: int, lang: str = "cpp"):
 @app.post("/api/problems/{pid}/judge")
 @api_error
 def run_judge(pid: int, body: Lang):
+    """채점 진행을 NDJSON(한 줄에 이벤트 하나, judge.judge 참고)으로 흘려보낸다.
+    번들 오류는 스트림을 열기 전에 4xx 로 돌려준다."""
     need(pid)
     lang = need_lang(body.lang)
     b = _bundle(pid, lang)
     st = boj.load(pid) or {}
-    res = judge.judge(workspace.pdir(pid), b["code"], lang, boj.time_limit_ms(st))
-    res["bundle"] = {k: b[k] for k in ("lines", "bytes", "used")}
-    return res
+    events = judge.judge(workspace.pdir(pid), b["code"], lang, boj.time_limit_ms(st), spj.mode(pid, st))
+
+    def lines():
+        try:
+            for ev in events:
+                if ev["type"] == "compile":
+                    ev["bundle"] = {k: b[k] for k in ("lines", "bytes", "used")}
+                yield json.dumps(ev, ensure_ascii=False) + "\n"
+        except Exception as e:      # 스트림 도중에는 상태 코드를 바꿀 수 없으므로 이벤트로 알린다
+            logging.getLogger("psweb").exception("채점 실패")
+            yield json.dumps({"type": "error", "message": f"채점 중 오류: {e}"}, ensure_ascii=False) + "\n"
+        finally:
+            events.close()          # 브라우저가 끊어도 임시 폴더를 지운다
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/problems/{pid}/submit")
@@ -503,4 +551,6 @@ def spa(path: str):
     index = CLIENT_DIST / "index.html"
     if not index.exists():
         return JSONResponse({"detail": "프론트엔드가 빌드되지 않았습니다. ./setup.sh 를 실행하세요."}, status_code=503)
-    return FileResponse(index)
+    # 해시가 붙은 assets/ 와 달리 index.html 은 늘 다시 확인하게 한다.
+    # 빌드 후에도 예전 화면이 캐시에서 떠서 새 서버와 형식이 어긋나는 일을 막는다.
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})

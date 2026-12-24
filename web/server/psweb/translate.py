@@ -100,18 +100,19 @@ def claude_bin():
     return cands[-1] if cands else None
 
 
-def _ask_claude(payload):
+def _ask_claude(payload, prompt=PROMPT, model=None, workdir="translate", timeout=TIMEOUT):
+    """도구 없는 헤드리스 claude 에 JSON 을 주고 JSON 하나를 받는다 (spj.py 도 쓴다)."""
     exe = claude_bin()
     if not exe:
         raise RuntimeError("claude 실행 파일을 찾지 못했습니다. .env 에 CLAUDE_BIN 을 지정하세요.")
     # Claude Code 세션 안에서 띄운 서버여도 별개의 세션으로 돌게 한다
     e = {k: v for k, v in os.environ.items() if not (k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_"))}
-    cwd = DATA / "translate"
+    cwd = DATA / workdir
     cwd.mkdir(parents=True, exist_ok=True)       # 저장소의 CLAUDE.md 를 읽지 않도록 빈 폴더에서 실행
     cmd = [exe, "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "",
-           "--output-format", "json", "--model", env("TRANSLATE_MODEL", "sonnet"), "--system-prompt", PROMPT]
+           "--output-format", "json", "--model", model or env("TRANSLATE_MODEL", "sonnet"), "--system-prompt", prompt]
     r = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
-                       timeout=TIMEOUT, cwd=cwd, env=e)
+                       timeout=timeout, cwd=cwd, env=e)
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -122,7 +123,7 @@ def _ask_claude(payload):
     res = re.sub(r"^```(?:json)?\s*|\s*```$", "", res)
     m = re.search(r"\{.*\}", res, re.S)
     if not m:
-        raise RuntimeError("번역 결과에서 JSON 을 찾지 못했습니다.")
+        raise RuntimeError("claude 의 답에서 JSON 을 찾지 못했습니다.")
     return json.loads(m.group())
 
 
