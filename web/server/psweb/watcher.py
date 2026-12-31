@@ -4,14 +4,14 @@ submit 할 때 DB 에 watch_until 을 적어 두면, 이 스레드가 그 시각
 AC 가 보이면 제출본을 커밋한다 (push 는 하지 않는다). 상태는 DB 에만 있으므로 서버가 다시 뜨면 남은 것을 이어서 본다.
 
 제출본을 저장하지 않고 BOJ 에 바로 제출하는 경우도 있으므로, 풀이 중(current/paused)이고 풀이 파일을
-최근 EDIT_HOURS 시간 안에 고친 문제도 EDIT_INTERVAL_S 마다 확인한다. 이때는 지금 코드의 번들을 커밋한다.
+최근 EDIT_HOURS 시간 안에 고친 문제도 EDIT_INTERVAL_S 마다 확인한다. 이때는 지금 코드를 커밋한다.
 """
 import logging
 import re
 import threading
 import time
 
-from . import bundle, db, gitops, history, solvedac, workspace
+from . import db, gitops, history, solvedac, workspace
 from .config import LANGS, ROOT, SOURCE_LANGS, TEMPLATES, env
 
 log = logging.getLogger("psweb.watcher")
@@ -55,13 +55,10 @@ def _source_langs(p):
     return [lang for lang in order if lang in LANGS and workspace.source(p["id"], lang).exists()]
 
 
-def _current_bundle(p):
-    """제출본이 없을 때 커밋할 것: (지금 코드의 번들, 언어). 풀이 파일이 없으면 (None, None)."""
+def _current_code(p):
+    """제출본이 없을 때 커밋할 것: (지금 코드, 언어). 풀이 파일이 없으면 (None, None)."""
     for lang in _source_langs(p):
-        try:
-            return bundle.bundle(workspace.source(p["id"], lang), lang)[0], lang
-        except bundle.BundleError as e:
-            log.warning("번들 실패 %s: %s", p["id"], e)
+        return workspace.read_source(p["id"], lang), lang
     return None, None
 
 
@@ -100,7 +97,7 @@ def confirm_ac(pid, manual=False):
     """AC 면 기록하고 제출본을 커밋한다. {'solved': bool, 'message'?, 'commit'?}.
 
     manual=True 는 사용자가 BOJ 에서 AC 를 직접 확인했다는 뜻이다 (solved.ac 확인을 건너뛴다).
-    제출본(.submitted.*)이 없으면 지금 코드의 번들을 커밋한다 (제출본을 저장하지 않고 바로 제출한 경우).
+    제출본(.submitted.*)이 없으면 지금 코드를 커밋한다 (제출본을 저장하지 않고 바로 제출한 경우).
     """
     handle = env("BOJ_HANDLE")
     if not handle and not manual:
@@ -133,8 +130,8 @@ def confirm_ac(pid, manual=False):
             if d := solution_date(pid):
                 p = db.upsert(pid, solved_at=d)
         else:
-            source, lang = _current_bundle(p)
-            note = "제출본이 없어 지금 코드의 번들을 커밋했습니다."
+            source, lang = _current_code(p)
+            note = "제출본이 없어 지금 코드를 커밋했습니다."
             if lang and _untouched(p, lang):
                 source = None
                 skip = ("풀이 코드가 템플릿 그대로라 커밋하지 않았습니다 (다른 기기에서 푼 것으로 봅니다). "

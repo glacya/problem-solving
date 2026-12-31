@@ -4,26 +4,22 @@ problems/<번호>/translation.json
     {"status": "done", "source": <원문 해시>, "lang": "러시아어", "title": ..., "sections": [{key, name, html, text}]}
     {"status": "error", "source": ..., "error": "..."}
 
-- 번역은 헤드리스 Claude Code(`claude -p`)로 한다. 도구는 하나도 주지 않으므로 지문 안의 문장이
+- 번역은 AI(ai.py)로 한다. 도구는 하나도 주지 않으므로 지문 안의 문장이
   무엇을 시키든 번역문(텍스트)만 나온다. 결과 HTML 은 boj.Capture 로 다시 정리한다.
 - 예제 입출력은 번역하지 않는다. 문제/입력/출력/제한/힌트 섹션과 제목만 번역한다.
 - 진행 중인지는 메모리에만 둔다(파생 상태). 서버가 번역 중에 꺼지면 파일이 없으므로
   다음에 지문을 열 때 다시 번역한다. 실패는 파일에 남겨 자동으로 반복하지 않고, 화면의 '다시 번역'으로만 다시 한다.
 - 원문이 바뀌면(지문을 새로 받으면) 해시가 달라지므로 다시 번역한다.
 """
-import glob
 import hashlib
 import json
 import logging
-import os
 import re
-import shutil
-import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import boj
-from .config import DATA, PROBLEMS, env
+from . import ai, boj
+from .config import PROBLEMS, env
 
 log = logging.getLogger("psweb.translate")
 TIMEOUT = 600
@@ -83,50 +79,6 @@ def needed(st):
     return st is not None and detect(st) == "other" and env("TRANSLATE", "1") != "0"
 
 
-def claude_bin():
-    """PATH 의 claude, 없으면 VSCode 확장에 들어 있는 것 (가장 높은 버전)."""
-    if env("CLAUDE_BIN"):
-        return env("CLAUDE_BIN")
-    found = shutil.which("claude")
-    if found:
-        return found
-    cands = glob.glob(os.path.expanduser("~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))
-    cands += glob.glob(os.path.expanduser("~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude"))
-
-    def ver(p):
-        m = re.search(r"claude-code-([\d.]+)", p)
-        return [int(x) for x in m.group(1).strip(".").split(".")] if m else []
-    cands.sort(key=ver)
-    return cands[-1] if cands else None
-
-
-def _ask_claude(payload, prompt=PROMPT, model=None, workdir="translate", timeout=TIMEOUT):
-    """도구 없는 헤드리스 claude 에 JSON 을 주고 JSON 하나를 받는다 (spj.py 도 쓴다)."""
-    exe = claude_bin()
-    if not exe:
-        raise RuntimeError("claude 실행 파일을 찾지 못했습니다. .env 에 CLAUDE_BIN 을 지정하세요.")
-    # Claude Code 세션 안에서 띄운 서버여도 별개의 세션으로 돌게 한다
-    e = {k: v for k, v in os.environ.items() if not (k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_"))}
-    cwd = DATA / workdir
-    cwd.mkdir(parents=True, exist_ok=True)       # 저장소의 CLAUDE.md 를 읽지 않도록 빈 폴더에서 실행
-    cmd = [exe, "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "",
-           "--output-format", "json", "--model", model or env("TRANSLATE_MODEL", "sonnet"), "--system-prompt", prompt]
-    r = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
-                       timeout=timeout, cwd=cwd, env=e)
-    try:
-        out = json.loads(r.stdout)
-    except json.JSONDecodeError:
-        raise RuntimeError(f"claude 실행 실패 (종료 코드 {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}") from None
-    if out.get("is_error"):
-        raise RuntimeError(f"claude 오류: {str(out.get('result'))[:300]}")
-    res = str(out.get("result", "")).strip()
-    res = re.sub(r"^```(?:json)?\s*|\s*```$", "", res)
-    m = re.search(r"\{.*\}", res, re.S)
-    if not m:
-        raise RuntimeError("claude 의 답에서 JSON 을 찾지 못했습니다.")
-    return json.loads(m.group())
-
-
 def _clean(key, raw):
     """번역된 HTML 을 BOJ 지문과 같은 방식으로 정리하고 텍스트(problem.md 용)를 얻는다."""
     c = boj.Capture({key})
@@ -137,7 +89,7 @@ def _clean(key, raw):
 
 def translate(st):
     keys = [s["key"] for s in st["sections"]]
-    res = _ask_claude({"title": st["title"], "sections": {s["key"]: s["html"] for s in st["sections"]}})
+    res = ai.ask_json("translate", PROMPT, {"title": st["title"], "sections": {s["key"]: s["html"] for s in st["sections"]}}, TIMEOUT)
     got = res.get("sections") or {}
     missing = [k for k in keys if not isinstance(got.get(k), str) or not got[k].strip()]
     if missing:

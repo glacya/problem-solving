@@ -23,13 +23,6 @@ export interface Problem {
   watching: boolean; // 서버가 AC 를 확인하는 중
   watch_until: string | null;
   commit_log: string;
-  memo: string; // 메모 첫 줄
-}
-
-export interface Memo {
-  text: string;
-  updatedAt: string | null;
-  path: string;
 }
 
 export interface Statement {
@@ -72,10 +65,18 @@ export interface Translation {
   error?: string;
 }
 
+/** 테스트 이름으로 서버가 정한다: sample*, auto*, derived*, 그 밖(custom). */
+export type Category = "sample" | "auto" | "derived" | "custom";
+
+export interface TestInfo {
+  name: string;
+  category: Category;
+}
+
 export interface Detail {
   problem: Problem;
   statement: Statement | null;
-  tests: { name: string; hasOutput: boolean }[];
+  tests: (TestInfo & { hasOutput: boolean })[]; // 실행 순서
   langs: Lang[];
   dir: string;
   editorUri: string;
@@ -131,12 +132,21 @@ export interface BackfillInfo {
   statusUrl: string | null; // BOJ 에서 내 AC 제출 보기 (브라우저로 직접 연다)
 }
 
-export interface Bundle {
-  lang: Lang;
-  code: string;
-  used: string[];
-  lines: number;
-  bytes: number;
+/** auto 테스트 자동 생성 상태. 서버가 백그라운드로 만들고, 검증을 통과했을 때만 기존 auto* 를 바꾼다. */
+export interface Testgen {
+  status: "none" | "off" | "pending" | "done" | "error"; // off: .env 의 TESTGEN=0
+  autoCount: number; // 지금 있는 auto* 테스트 수
+  stage?: string; // pending 일 때 진행 단계
+  checks?: string[]; // 서버가 확인한 것
+  error?: string;
+}
+
+/** 오답 선별: 틀리는 auto 테스트 중 가장 작은 것을 저장한 결과. */
+export interface Derived {
+  name: string | null; // 저장한 이름 (derived1). 없으면 message
+  origin?: string;
+  case?: number | null; // 한 파일에 케이스가 여럿이면 몇 번째였는지
+  message?: string;
 }
 
 export interface TestResult {
@@ -148,7 +158,8 @@ export interface TestResult {
   input: string;
   expected: string | null;
   output: string;
-  stderr: string;
+  stderr: string; // 앞부분만
+  stderrCut?: { size: number; saved: number; path: string; editorUri: string } | null; // 잘렸을 때만
 }
 
 export interface JudgeResult {
@@ -156,10 +167,10 @@ export interface JudgeResult {
   limitMs: number;
   mode: "exact" | "float" | "checker"; // 이번 채점에 쓴 비교 방식
   compile: { ok: boolean; ms: number; log: string };
-  tests: string[]; // 돌릴 테스트 이름 (실행 순서)
+  codeHash: string; // 돌린 코드. 다른 카테고리의 이전 결과가 같은 코드의 것인지 본다
+  tests: TestInfo[]; // 돌릴 테스트 (실행 순서)
   results: TestResult[]; // 끝난 것만, tests 순서대로 늘어난다
   done: boolean;
-  bundle?: { lines: number; bytes: number; used: string[] };
 }
 
 /** /judge 가 NDJSON 으로 한 줄씩 보내는 채점 진행 이벤트 */
@@ -170,11 +181,17 @@ type JudgeEvent =
   | { type: "error"; message: string };
 
 /** 채점을 시작하고, 이벤트가 올 때마다 지금까지의 결과로 onUpdate 를 부른다. */
-async function judgeStream(id: number, lang: Lang, onUpdate: (r: JudgeResult) => void, signal?: AbortSignal) {
+async function judgeStream(
+  id: number,
+  lang: Lang,
+  categories: Category[] | null, // null 이면 전부
+  onUpdate: (r: JudgeResult) => void,
+  signal?: AbortSignal,
+) {
   const res = await fetch(`/api/problems/${id}/judge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lang }),
+    body: JSON.stringify({ lang, categories }),
     signal,
   });
   if (!res.ok || !res.body) {
@@ -279,9 +296,11 @@ export const api = {
     call<{ problem: Problem; opened: boolean; editorUri: string; path: string }>(`/problems/${id}/start`, { body: { lang } }),
   openEditor: (id: number, lang: Lang) =>
     call<{ opened: boolean; editorUri: string; path: string }>(`/problems/${id}/open-editor`, { body: { lang } }),
-  bundle: (id: number, lang: Lang) => call<Bundle>(`/problems/${id}/bundle?lang=${lang}`),
   judge: judgeStream,
-  submit: (id: number, lang: Lang) => call<Bundle & { submitUrl: string }>(`/problems/${id}/submit`, { body: { lang } }),
+  submit: (id: number, lang: Lang) => call<{ code: string; lines: number; submitUrl: string }>(`/problems/${id}/submit`, { body: { lang } }),
+  testgen: (id: number) => call<Testgen>(`/problems/${id}/testgen`),
+  startTestgen: (id: number) => call<Testgen>(`/problems/${id}/testgen`, { body: {} }),
+  derive: (id: number, lang: Lang) => call<Derived>(`/problems/${id}/derive`, { body: { lang } }),
   check: (id: number) =>
     call<{ solved: boolean; message?: string; problem: Problem; commit?: { ok: boolean; log: string } }>(
       `/problems/${id}/check`,
@@ -293,8 +312,6 @@ export const api = {
     }),
   watch: (id: number) => call<Problem>(`/problems/${id}/watch`, { body: {} }),
   unwatch: (id: number) => call<Problem>(`/problems/${id}/watch`, { method: "DELETE", body: {} }),
-  memo: (id: number) => call<Memo>(`/problems/${id}/memo`),
-  saveMemo: (id: number, text: string) => call<Memo>(`/problems/${id}/memo`, { method: "PUT", body: { text } }),
   health: () => call<{ ok: boolean }>("/health"),
   sync: () =>
     call<{ solved: { id: number; title: string; solvedAt: string; hasSource: boolean }[] }>("/sync", { body: {} }),
@@ -343,6 +360,14 @@ export const useSpj = (id: number) =>
   useQuery({
     queryKey: ["spj", id],
     queryFn: () => api.spj(id),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 3000 : false),
+  });
+
+/** auto 테스트 생성 상태. 만드는 중이면 3초마다 다시 받는다. */
+export const useTestgen = (id: number) =>
+  useQuery({
+    queryKey: ["testgen", id],
+    queryFn: () => api.testgen(id),
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 3000 : false),
   });
 

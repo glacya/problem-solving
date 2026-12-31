@@ -1,7 +1,7 @@
 """스페셜 저지 문제의 로컬 채점 방식을 에이전트로 정한다.
 
 BOJ 는 체커가 있는 문제의 제목 옆에 "스페셜 저지" 라벨을 붙인다(boj.parse 의 labels). 그런 문제만
-헤드리스 claude(도구 없음)에게 지문을 주고 채점 방식을 받는다. solved.ac API 에는 이 정보가 없다.
+AI(ai.py, 도구 없음)에게 지문을 주고 채점 방식을 받는다. solved.ac API 에는 이 정보가 없다.
 
 problems/<번호>/spj.json
     {"status": "done", "source": <지문 해시>, "kind": "exact" | "float" | "checker" | "unsupported",
@@ -35,7 +35,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import boj, translate
+from . import ai, boj, translate
 from .config import PROBLEMS, env
 
 log = logging.getLogger("psweb.spj")
@@ -235,12 +235,12 @@ def generate(pid, st):
     """채점 방식을 받아 검증한다. 성공하면 spj.json 에 쓸 내용(dict)을, 실패하면 예외."""
     payload = {"title": st["title"], "labels": [lb["name"] for lb in st.get("labels") or []],
                "sections": {s["name"]: s["text"] for s in st["sections"]}, "samples": st["samples"]}
-    model = env("SPJ_MODEL") or env("TRANSLATE_MODEL", "sonnet")
+    model = ai.model_for("spj") or ai.provider()
     last = ""
     for attempt in range(ATTEMPTS):
         if last:
             payload["previous_attempt"] = last
-        spec = translate._ask_claude(payload, prompt=PROMPT, model=model, workdir="spj")
+        spec = ai.ask_json("spj", PROMPT, payload)
         kind = spec.get("kind")
         base = {"kind": kind, "note": str(spec.get("note") or "")[:500], "model": model, "attempts": attempt + 1}
         if kind == "exact":

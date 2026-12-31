@@ -14,6 +14,7 @@ BOJ 문제를 고르고, VSCode로 풀고, 제출하고, AC 기록을 커밋하�
 ```bash
 cp .env.example .env    # SOLVEDAC_CLIENT_ID, SOLVEDAC_CLIENT_SECRET, BOJ_HANDLE 채우기
 ./setup.sh              # .venv 생성, 패키지 설치, 프론트엔드 빌드
+./setup.sh --vscode     # (선택) 지문을 소스 오른쪽에 같이 여는 VSCode 확장. VSCode 터미널에서 실행
 ```
 
 ## 사용법
@@ -27,16 +28,16 @@ cp .env.example .env    # SOLVEDAC_CLIENT_ID, SOLVEDAC_CLIENT_SECRET, BOJ_HANDLE
 ```
 
 1. **홈**에서 문제를 뽑거나, 풀다 만 문제 / 나중에 풀기 / 대기 중인 문제를 고른다. 안 푼 문제의 티어와 태그는 보이지 않는다.
-2. **C++로 풀기** 또는 **Python으로 풀기**를 누르면 `problems/<번호>/main.cpp`(또는 `main.py`)가 VSCode에서 열린다.
+2. **C++로 풀기** 또는 **Python으로 풀기**를 누르면 `problems/<번호>/main.cpp`(또는 `main.py`)가 VSCode에서 열린다. VSCode 확장을 설치했으면 `problem.md`가 오른쪽 그룹에 같이 열린다.
    - 지문은 `problem.md`, 예제는 `inputs/`, `outputs/`에 있다.
-   - 영어·한국어가 아닌 지문은 Claude Code(`claude -p`)로 한국어 번역을 만든다. 문제 페이지에서 '한국어 번역 / 원문' 탭으로 바꿔 본다(예제는 번역하지 않는다).
+   - 영어·한국어가 아닌 지문은 AI로 한국어 번역을 만든다. 문제 페이지에서 '한국어 번역 / 원문' 탭으로 바꿔 본다(예제는 번역하지 않는다).
    - 직접 만든 테스트는 `inputs/이름.in`(정답은 `outputs/이름.out`)에 넣는다.
-   - 메모는 문제 페이지 옆에 쓴다.
-   - 공용 코드는 `lib/`에 두고 `#include "x.cpp"` 또는 `import x`로 쓴다.
+   - 제출하는 것은 `main.*` 파일 그대로다. `lib/`는 자주 쓰는 코드 조각을 두는 곳이고, 필요한 부분을 복사해 쓴다.
 3. **제출 준비** 페이지에서 순서대로 진행한다.
-   1. 테스트를 실행한다.
-   2. 제출 코드를 확인한다.
-   3. "제출본 저장 · 복사 · 제출 페이지 열기"를 누르고, BOJ에서 붙여넣어 제출한다.
+   1. 테스트를 실행한다. 예제(`sample*`), 무작위 생성(`auto*`), 오답 선별(`derived*`), 직접 생성(그 밖의 이름)으로 나뉘고, 카테고리별로 또는 전체를 한 번에 돌릴 수 있다.
+      - **무작위 테스트 생성**: AI가 힌트 없이 테스트 15개를 만들고, 서버가 검증한 것만 저장한다.
+      - **오답 테스트 선별**: 지금 코드가 틀리는 무작위 테스트 중 가장 작은 것을 저장한다.
+   2. 오른쪽의 "코드 복사 · 제출 페이지 열기"를 누르고, BOJ에서 붙여넣어 제출한다.
 4. AC가 확인되면 `solution/boj/<1000 단위>/<100 단위>/<번호>.<cpp|py>`(예: `solution/boj/2000-2999/2300-2399/2345.cpp`)와 `history/YYYY-MM.md`가 커밋된다. push는 직접 한다.
    - 서버가 solved.ac에서 자동으로 확인한다.
    - BOJ에서 직접 확인했다면 **직접 AC 처리**를 누른다.
@@ -57,8 +58,12 @@ cp .env.example .env    # SOLVEDAC_CLIENT_ID, SOLVEDAC_CLIENT_SECRET, BOJ_HANDLE
 
 목록은 서버에 저장해 둔다. 새로 푼 문제를 반영하려면 **새로 불러오기**를 누른다.
 
-AC를 받고 마지막 제출일로부터 3일이 지난 문제의 풀이 폴더(`problems/<번호>/`)는 서버가 자동으로 지운다(메모는 남긴다). **기록** 페이지에서 바로 정리할 수도 있다.
+AC를 받고 마지막 제출일로부터 3일이 지난 문제의 풀이 폴더(`problems/<번호>/`)는 서버가 자동으로 지운다. **기록** 페이지에서 바로 정리할 수도 있다.
 
 `./ps.sh`를 VSCode 터미널에서 실행하면 '풀기' 버튼이 그 VSCode에서 바로 파일을 연다.
 
 WSL에서 띄우면 Windows 작업 관리자에 **PS 서버 :8710 (WSL)**(세부 정보 탭에서는 `ps-server-8710.exe`)로 보이고, 거기서 '작업 끝내기'를 눌러도 서버가 꺼진다. 원하지 않으면 `.env`에 `WINDOWS_PROCESS=0`을 넣는다.
+
+### AI 바꾸기
+
+번역, 스페셜 저지 체커, 테스트 생성에 AI를 쓴다. 기본은 Claude Code이고, `.env`의 `AI_PROVIDER`로 OpenAI 호환 API(`openai`)나 다른 CLI(`command`)로 바꿀 수 있다. 설정은 `.env.example`에 있다.

@@ -169,6 +169,12 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transpare
 .result-SKIP .result-status { color: var(--warn); }
 .result-WA .result-status, .result-RE .result-status, .result-TLE .result-status { color: var(--bad); }
 .result-CHK .result-status { color: var(--warn); }
+.tcat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; line-height: 1.6; }
+.tcat-head { display: flex; align-items: center; gap: 8px; }
+.tcat details ul { margin: 4px 0; padding-left: 20px; }
+.tcat .results { margin: 8px 0 4px; }
+.tcat-good { color: var(--ok); font-weight: 600; }
+.tcat-bad { color: var(--bad); font-weight: 600; }
 .spj { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; line-height: 1.6; }
 .spj ul { margin: 4px 0; padding-left: 20px; }
 .result-WAIT .result-head { cursor: default; }
@@ -179,20 +185,15 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transpare
 .io-stderr { grid-column: 1 / -1; }                 /* 디버그 출력은 길어서 한 줄 전체로 */
 .io .io-stderr pre { max-height: 480px; }
 
-/* 메모 */
+/* 본문 옆에 붙어 스크롤해도 따라오는 칸 (제출, AC 확인) */
 .with-aside { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-.aside { position: sticky; top: 64px; }
+.aside { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow-y: auto; }
+.aside .btn-block { width: 100%; }
+.aside .log { overflow-wrap: anywhere; }
 @media (max-width: 900px) {
   .with-aside { grid-template-columns: minmax(0, 1fr); }
-  .aside { position: static; order: -1; }
+  .aside { position: static; order: -1; max-height: none; }
 }
-.memo textarea {
-  width: 100%; resize: vertical; font: inherit; font-size: 13.5px; line-height: 1.6; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 120px;
-}
-.memo textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); }
-.memo .mono { margin-top: 6px; word-break: break-all; font-family: ui-monospace, monospace; font-size: 11px; }
-.memo-excerpt { color: var(--muted); margin: 6px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .offline-banner { background: var(--bad-bg); color: var(--bad); text-align: center; padding: 8px 16px; font-size: 13px; }
 
 .table-wrap { overflow-x: auto; }

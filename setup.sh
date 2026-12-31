@@ -3,6 +3,7 @@
 #
 #   ./setup.sh            .venv 생성 + 백엔드 패키지 설치 + 프론트엔드 빌드
 #   ./setup.sh --no-web   .venv 만 준비
+#   ./setup.sh --vscode   VSCode 확장만 설치 (소스와 지문을 나란히 열기; VSCode 터미널에서 실행)
 #
 #   - Python: venv/pip 가 되는 python3 를 찾아 .venv 를 만든다 (PYTHON 으로 지정 가능).
 #   - Node: PATH 에 없으면 .tools/node 에 공식 배포본을 받는다 (전역 설정은 건드리지 않는다).
@@ -12,6 +13,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODE_VERSION="v26.13.1"
+
+# ---- VSCode 확장 ----
+if [[ "${1:-}" == "--vscode" ]]; then
+    exec python3 "$root/web/vscode/install.py"
+fi
 
 # ---- Python venv ----
 find_python() {

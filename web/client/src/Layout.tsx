@@ -28,8 +28,7 @@ export default function Layout() {
       </header>
       {health.isError && (
         <div className="offline-banner">
-          서버에 연결할 수 없습니다. 터미널에서 <code>./ps.sh</code> 로 다시 띄우세요. 메모는 브라우저에 임시 저장되고, 연결되면
-          자동으로 저장됩니다.
+          서버에 연결할 수 없습니다. 터미널에서 <code>./ps.sh</code> 로 다시 띄우세요.
         </div>
       )}
       <main className="page">

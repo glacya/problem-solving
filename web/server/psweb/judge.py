@@ -1,4 +1,4 @@
-"""번들한 풀이를 문제 폴더의 inputs/ 에 돌려 채점한다.
+"""풀이(main.*)를 문제 폴더의 inputs/ 에 돌려 채점한다.
 
 판정: PASS · WA · RE · TLE · CE · SKIP(정답 파일 없음. 런타임 에러와 강제 종료는 정답이 없어도 실패)
       · CHK(스페셜 저지 체커가 죽거나 시간 초과. 출력의 정답 여부는 모른다)
@@ -6,8 +6,8 @@
       스페셜 저지 문제는 spj.mode 에 따라 실수 오차 비교(float)나 자동 생성 체커(checker)로 판정한다.
 시간: 시간 제한을 넘기면 TLE, 제한의 5배(최소 5초)에서 강제 종료한다.
 """
+import hashlib
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import spj
+from . import spj, workspace
 from .config import env
 
 
@@ -49,12 +49,6 @@ def compare(expected, got):
     return "알 수 없는 차이"
 
 
-def _order(name):
-    group = 0 if name.startswith("sample") else 1 if name.startswith("auto") else 2
-    num = re.search(r"\d+", name)
-    return group, re.sub(r"\d+", "", name), int(num.group()) if num else -1, name
-
-
 TIME_BIN = "/usr/bin/time" if os.path.exists("/usr/bin/time") else None
 
 
@@ -69,8 +63,24 @@ def _exit_reason(rc):
     return f"exit code {rc}"
 
 
-def _run(cmd, in_path, out_path, kill_s):
-    """(종료 코드 또는 'timeout', ms, 최대 메모리 KB, stderr).
+ERR_PREVIEW = 4000                  # 화면에 보내는 stderr 앞부분 (글자)
+ERR_SAVE = 10 * 1024 * 1024         # 파일로 남기는 stderr 의 최대 크기 (무한 루프의 디버그 출력 대비)
+
+
+def _save_stderr(ferr, err_path):
+    """stderr 를 err_path 에 ERR_SAVE 바이트까지 남긴다. 비었으면 이전 채점의 파일을 지운다."""
+    ferr.seek(0)
+    data = ferr.read(ERR_SAVE)
+    if data:
+        err_path.write_bytes(data)
+    else:
+        err_path.unlink(missing_ok=True)
+
+
+def _run(cmd, in_path, out_path, kill_s, err_path=None):
+    """(종료 코드 또는 'timeout', ms, 최대 메모리 KB, stderr 앞부분, stderr 전체 바이트 수).
+
+    err_path 를 주면 stderr 를 그 파일에 남긴다.
 
     메모리는 GNU time 으로 잰다. 이 프로세스에서 바로 잰 rusage 는 exec 직전의
     (fork 된 Python) 메모리까지 포함해 실제보다 크게 나온다.
@@ -108,8 +118,11 @@ def _run(cmd, in_path, out_path, kill_s):
             err = "\n".join(ln for ln in err.splitlines() if not ln.startswith("Command "))
         else:
             ferr.seek(0)
-            err = ferr.read(4000).decode(errors="replace")
-    return ("timeout" if killed.is_set() else rc), ms, mem, err[:4000]
+            err = ferr.read(8000).decode(errors="replace")
+        err_size = os.fstat(ferr.fileno()).st_size
+        if err_path:
+            _save_stderr(ferr, err_path)
+    return ("timeout" if killed.is_set() else rc), ms, mem, err, err_size
 
 
 def cxx():
@@ -117,7 +130,7 @@ def cxx():
     return env("CXX") or shutil.which("g++-14") or "g++"
 
 
-def _check(mode, in_path, exp_path, out_path):
+def check(mode, in_path, exp_path, out_path):
     """정답이면 None, 아니면 (판정, 이유)."""
     expected = exp_path.read_text(encoding="utf-8", errors="replace")
     got = out_path.read_text(encoding="utf-8", errors="replace")
@@ -135,60 +148,83 @@ def _check(mode, in_path, exp_path, out_path):
     return ("WA", msg) if msg else None
 
 
-def judge(pdir: Path, code: str, lang: str, tl_ms: int, mode=None):
+def kill_seconds(tl_ms):
+    return max(5.0, tl_ms * 5 / 1000)
+
+
+def compile_code(code: str, lang: str, work: Path):
+    """work 에서 컴파일(문법 검사)한다. ({"ok", "ms", "log"}, 실행 명령)."""
+    if lang == "cpp":
+        (work / "main.cpp").write_text(code, encoding="utf-8")
+        t0 = time.monotonic()
+        # BOJ 의 C++23 과 같은 표준(gnu++23, GNU 확장 포함). ONLINE_JUDGE 는 정의하지 않는다 (로컬 디버그 출력용).
+        c = subprocess.run([cxx(), "-std=gnu++23", "-O2", "-o", str(work / "main"), str(work / "main.cpp")],
+                           capture_output=True, text=True)
+        ms, cmd = int((time.monotonic() - t0) * 1000), [str(work / "main")]
+    else:
+        (work / "main.py").write_text(code, encoding="utf-8")
+        c = subprocess.run([sys.executable, "-m", "py_compile", str(work / "main.py")], capture_output=True, text=True)
+        ms, cmd = 0, [os.environ.get("PS_PYTHON", shutil.which("python3") or sys.executable), str(work / "main.py")]
+    return {"ok": c.returncode == 0, "ms": ms, "log": c.stderr[-8000:]}, cmd
+
+
+def run_test(cmd, in_path: Path, exp_path: Path, out_path: Path, tl_ms, kill_s, mode, err_path=None):
+    """테스트 하나. {"status", "reason", "ms", "memKb", "stderr", "stderrCut"}. 출력은 out_path 에 남는다.
+
+    err_path 를 주면 stderr 도 그 파일에 남긴다. stderr 가 화면에 보낼 길이를 넘으면 stderrCut 에
+    {"size": 전체 바이트, "saved": 파일에 남긴 바이트, "path"}를 넣는다 (아니면 None).
+    """
+    rc, ms, mem, err, err_size = _run(cmd, in_path, out_path, kill_s, err_path)
+    cut = None
+    if err_path and (err_size > 8000 or len(err) > ERR_PREVIEW):
+        cut = {"size": err_size, "saved": min(err_size, ERR_SAVE), "path": str(err_path)}
+    reason, status = "", "PASS"
+    if rc == "timeout":
+        status, reason = "TLE", f"{kill_s:g}초 안에 끝나지 않아 강제 종료"
+    elif rc != 0:
+        status, reason = "RE", _exit_reason(rc)
+    elif not exp_path.exists():
+        status = "SKIP"
+    elif bad := check(mode, in_path, exp_path, out_path):
+        status, reason = bad
+    elif ms > tl_ms:
+        status, reason = "TLE", f"{ms} ms > 제한 {tl_ms} ms (출력은 정답)"
+    return {"status": status, "reason": reason, "ms": ms, "memKb": mem, "stderr": err[:ERR_PREVIEW], "stderrCut": cut}
+
+
+def judge(pdir: Path, code: str, lang: str, tl_ms: int, mode=None, categories=None):
     """채점 진행을 이벤트로 하나씩 낸다 (화면이 끝난 테스트부터 바로 보여 주도록).
 
-    {"type": "compile", "lang", "limitMs", "mode", "compile": {...}, "tests": [이름...]}  컴파일이 끝나면 (실패하면 tests 는 [])
+    {"type": "compile", "lang", "limitMs", "mode", "codeHash", "compile": {...}, "tests": [{"name", "category"}...]}
+                                                                                 컴파일이 끝나면 (실패하면 tests 는 [])
     {"type": "result", ...테스트 결과}                                           테스트 하나가 끝날 때마다, tests 순서대로
     {"type": "done"}                                                             마지막
+
+    categories (workspace.CATEGORIES 의 일부)를 주면 그 테스트만 돌린다. codeHash 는 화면이 다른 카테고리의
+    이전 결과를 함께 보여도 되는지(같은 코드로 돌린 것인지) 판단하는 데 쓴다.
     """
     mode = mode or {"kind": "exact"}
     inputs, outputs, answers = pdir / "inputs", pdir / "outputs", pdir / "answers"
     answers.mkdir(exist_ok=True)
-    kill_s = max(5.0, tl_ms * 5 / 1000)
+    kill_s = kill_seconds(tl_ms)
     work = Path(tempfile.mkdtemp())
-    res = {"type": "compile", "lang": lang, "limitMs": tl_ms, "mode": mode["kind"], "tests": []}
     try:
-        if lang == "cpp":
-            (work / "main.cpp").write_text(code, encoding="utf-8")
-            t0 = time.monotonic()
-            # BOJ 의 C++23 과 같은 표준(gnu++23, GNU 확장 포함). ONLINE_JUDGE 는 정의하지 않는다 (로컬 디버그 출력용).
-            c = subprocess.run([cxx(), "-std=gnu++23", "-O2", "-o", str(work / "main"), str(work / "main.cpp")],
-                               capture_output=True, text=True)
-            res["compile"] = {"ok": c.returncode == 0, "ms": int((time.monotonic() - t0) * 1000),
-                              "log": c.stderr[-8000:]}
-            cmd = [str(work / "main")]
-        else:
-            (work / "main.py").write_text(code, encoding="utf-8")
-            c = subprocess.run([sys.executable, "-m", "py_compile", str(work / "main.py")], capture_output=True, text=True)
-            res["compile"] = {"ok": c.returncode == 0, "ms": 0, "log": c.stderr[-8000:]}
-            cmd = [os.environ.get("PS_PYTHON", shutil.which("python3") or sys.executable), str(work / "main.py")]
-        names = []
-        if res["compile"]["ok"] and inputs.is_dir():
-            names = sorted((p.stem for p in inputs.glob("*.in")), key=_order)
-        res["tests"] = names
-        yield res
+        comp, cmd = compile_code(code, lang, work)
+        names = workspace.test_names(pdir, categories) if comp["ok"] else []
+        yield {"type": "compile", "lang": lang, "limitMs": tl_ms, "mode": mode["kind"], "compile": comp,
+               "codeHash": hashlib.sha256(code.encode()).hexdigest()[:16],
+               "tests": [{"name": n, "category": workspace.category(n)} for n in names]}
 
         for name in names:
-            exp_path, out_path = outputs / f"{name}.out", answers / f"{name}.out"
-            rc, ms, mem, err = _run(cmd, inputs / f"{name}.in", out_path, kill_s)
-            reason, status = "", "PASS"
-            if rc == "timeout":
-                status, reason = "TLE", f"{kill_s:g}초 안에 끝나지 않아 강제 종료"
-            elif rc != 0:
-                status, reason = "RE", _exit_reason(rc)
-            elif not exp_path.exists():
-                status = "SKIP"
-            elif bad := _check(mode, inputs / f"{name}.in", exp_path, out_path):
-                status, reason = bad
-            elif ms > tl_ms:
-                status, reason = "TLE", f"{ms} ms > 제한 {tl_ms} ms (출력은 정답)"
+            in_path, exp_path, out_path = inputs / f"{name}.in", outputs / f"{name}.out", answers / f"{name}.out"
+            res = run_test(cmd, in_path, exp_path, out_path, tl_ms, kill_s, mode, answers / f"{name}.err")
+            if res["stderrCut"]:
+                res["stderrCut"]["editorUri"] = workspace.editor_uri(Path(res["stderrCut"]["path"]))
             yield {
-                "type": "result", "name": name, "status": status, "ms": ms, "memKb": mem, "reason": reason,
-                "input": (inputs / f"{name}.in").read_text(encoding="utf-8", errors="replace")[:4000],
+                "type": "result", "name": name, **res,
+                "input": in_path.read_text(encoding="utf-8", errors="replace")[:4000],
                 "expected": exp_path.read_text(encoding="utf-8", errors="replace")[:4000] if exp_path.exists() else None,
                 "output": out_path.read_text(encoding="utf-8", errors="replace")[:4000],
-                "stderr": err,
             }
         yield {"type": "done"}
     finally:

@@ -12,7 +12,6 @@ import {
   type Statement,
 } from "../api";
 import { ErrorBox, LaterButton, SkipButton, StatementView, StatusBadge, Tags, Tier } from "../components";
-import MemoEditor from "../Memo";
 
 export default function ProblemPage() {
   const id = Number(useParams().id);
@@ -92,12 +91,7 @@ export default function ProblemPage() {
         <ErrorBox error={start.error ?? later.error ?? skip.error} />
       </section>
 
-      <div className="with-aside">
-        <section className="card">{st ? <Statements id={id} st={st} /> : <p className="muted">지문이 없습니다.</p>}</section>
-        <aside className="aside">
-          <MemoEditor id={id} />
-        </aside>
-      </div>
+      <section className="card">{st ? <Statements id={id} st={st} /> : <p className="muted">지문이 없습니다.</p>}</section>
 
       <p>
         <Link to="/">← 목록</Link>

@@ -201,7 +201,7 @@ export default function History() {
                   <th>문제</th>
                   <th>상태</th>
                   <th>티어 / 태그</th>
-                  <th>사유 · 메모</th>
+                  <th>사유</th>
                   <th>날짜</th>
                   <th />
                 </tr>
@@ -226,7 +226,6 @@ export default function History() {
                     </td>
                     <td className="small">
                       {p.reason}
-                      {p.memo && <div className="memo-excerpt">📝 {p.memo}</div>}
                     </td>
                     <td className="muted small nowrap">
                       {p.status === "solved" ? formatDay(p.solved_at) : formatDate(p.updated_at)}
@@ -311,7 +310,7 @@ function CleanupCard() {
       </div>
       <p className="muted small">
         AC 를 받고 마지막 제출일로부터 {preview.data?.keepDays ?? 3}일 이상 지난 문제의 <code>problems/&lt;번호&gt;/</code> 를
-        지웁니다. 소스가 <code>solution/</code> 에 있는 문제만 지우고, 메모(<code>memo.md</code>)는 남깁니다. 서버가 뜰 때와 6시간마다
+        지웁니다. 소스가 <code>solution/</code> 에 있는 문제만 지웁니다. 서버가 뜰 때와 6시간마다
         자동으로 정리합니다.
       </p>
       {c.length > 0 && (

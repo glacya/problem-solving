@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import backfill, boj, cleanup, concepts, gitops, bundle, db, judge, solvedac, spj, translate, watcher, winproc, workspace
+from . import backfill, boj, cleanup, concepts, gitops, db, judge, solvedac, spj, testgen, translate, watcher, winproc, workspace
 from .config import CLIENT_DIST, LANGS, SOURCE_LANGS, default_query, env, normalize_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -84,7 +84,6 @@ def public(p):
     out["tags"] = p["tags"] if solved else None
     out["watching"] = bool(p["watch_until"] and p["watch_until"] > db.now() and not solved)
     out["watch_until"] = p["watch_until"] if out["watching"] else None
-    out["memo"] = workspace.memo_excerpt(p["id"])
     return out
 
 
@@ -134,7 +133,7 @@ def api_error(fn):
             raise HTTPException(400 if e.status in (0, 400) else 502, str(e)) from None
         except boj.BojError as e:
             raise HTTPException(502, str(e)) from None
-        except bundle.BundleError as e:
+        except testgen.TestgenError as e:
             raise HTTPException(400, str(e)) from None
         except backfill.BackfillError as e:
             raise HTTPException(e.status, str(e)) from None
@@ -304,29 +303,9 @@ class Lang(BaseModel):
     lang: str = "cpp"
 
 
-class Memo(BaseModel):
-    text: str
-
-
-@app.get("/api/problems/{pid}/memo")
-def get_memo(pid: int):
-    need(pid)
-    text, updated = workspace.read_memo(pid)
-    return {"text": text, "updatedAt": updated, "path": str(workspace.memo_path(pid))}
-
-
-@app.put("/api/problems/{pid}/memo")
-def put_memo(pid: int, body: Memo):
-    need(pid)
-    if len(body.text) > 200_000:
-        raise HTTPException(413, "메모가 너무 깁니다.")
-    text, updated = workspace.write_memo(pid, body.text)
-    return {"text": text, "updatedAt": updated, "path": str(workspace.memo_path(pid))}
-
-
 @app.post("/api/problems/{pid}/start")
 def start(pid: int, body: Lang):
-    """현재 문제로 정하고, 풀이 파일을 (없으면 템플릿으로) 만들어 VSCode 로 연다."""
+    """현재 문제로 정하고, 풀이 파일을 (없으면 템플릿으로) 만들어 지문과 함께 VSCode 로 연다."""
     need(pid)
     lang = need_lang(body.lang)
     if boj.load(pid) is None:
@@ -342,47 +321,47 @@ def start(pid: int, body: Lang):
             pass
     db.upsert(pid, **fields)
     p = db.set_status(pid, "current")
-    return {"problem": public(p), "path": str(path), "opened": workspace.open_in_editor(path),
+    return {"problem": public(p), "path": str(path), "opened": workspace.open_problem(pid, lang),
             "editorUri": workspace.editor_uri(path)}
 
 
 @app.post("/api/problems/{pid}/open-editor")
 def open_editor(pid: int, body: Lang):
     need(pid)
-    path = workspace.ensure_source(pid, need_lang(body.lang))
-    return {"path": str(path), "opened": workspace.open_in_editor(path), "editorUri": workspace.editor_uri(path)}
+    lang = need_lang(body.lang)
+    path = workspace.ensure_source(pid, lang)
+    return {"path": str(path), "opened": workspace.open_problem(pid, lang), "editorUri": workspace.editor_uri(path)}
 
 
 # ---- 제출 준비 ----
 
-def _bundle(pid, lang):
-    code, used = bundle.bundle(workspace.source(pid, lang), lang)
-    return {"lang": lang, "code": code, "used": used, "lines": code.count("\n"), "bytes": len(code.encode())}
+def _code(pid, lang):
+    try:
+        return workspace.read_source(pid, lang)
+    except FileNotFoundError:
+        raise HTTPException(400, f"풀이 파일({LANGS[lang]['file']})이 없습니다.") from None
 
 
-@app.get("/api/problems/{pid}/bundle")
-@api_error
-def get_bundle(pid: int, lang: str = "cpp"):
-    need(pid)
-    return _bundle(pid, need_lang(lang))
+class Judge(Lang):
+    categories: list[str] | None = None      # 없으면 전부
 
 
 @app.post("/api/problems/{pid}/judge")
 @api_error
-def run_judge(pid: int, body: Lang):
+def run_judge(pid: int, body: Judge):
     """채점 진행을 NDJSON(한 줄에 이벤트 하나, judge.judge 참고)으로 흘려보낸다.
-    번들 오류는 스트림을 열기 전에 4xx 로 돌려준다."""
+    풀이 파일이 없으면 스트림을 열기 전에 4xx 로 돌려준다."""
     need(pid)
     lang = need_lang(body.lang)
-    b = _bundle(pid, lang)
+    if body.categories is not None and not set(body.categories) <= set(workspace.CATEGORIES):
+        raise HTTPException(400, f"categories 는 {', '.join(workspace.CATEGORIES)} 중에서")
     st = boj.load(pid) or {}
-    events = judge.judge(workspace.pdir(pid), b["code"], lang, boj.time_limit_ms(st), spj.mode(pid, st))
+    events = judge.judge(workspace.pdir(pid), _code(pid, lang), lang, boj.time_limit_ms(st), spj.mode(pid, st),
+                         body.categories)
 
     def lines():
         try:
             for ev in events:
-                if ev["type"] == "compile":
-                    ev["bundle"] = {k: b[k] for k in ("lines", "bytes", "used")}
                 yield json.dumps(ev, ensure_ascii=False) + "\n"
         except Exception as e:      # 스트림 도중에는 상태 코드를 바꿀 수 없으므로 이벤트로 알린다
             logging.getLogger("psweb").exception("채점 실패")
@@ -396,14 +375,41 @@ def run_judge(pid: int, body: Lang):
 @app.post("/api/problems/{pid}/submit")
 @api_error
 def submit(pid: int, body: Lang):
-    """지금의 번들을 제출본으로 떠 둔다. AC 가 확인되면 이 파일이 커밋된다."""
+    """지금의 풀이 파일을 제출본으로 떠 둔다. AC 가 확인되면 이 파일이 커밋된다."""
     need(pid)
     lang = need_lang(body.lang)
-    b = _bundle(pid, lang)
-    (workspace.pdir(pid) / f".submitted.{lang}").write_text(b["code"], encoding="utf-8")
+    code = _code(pid, lang)
+    (workspace.pdir(pid) / f".submitted.{lang}").write_text(code, encoding="utf-8")
     # 이제부터 서버가 AC 를 확인한다 (브라우저를 닫거나 서버를 재시작해도 DB 에 남아 이어서 본다).
     db.upsert(pid, language=lang, submitted_at=db.now(), watch_until=db.now(watcher.WATCH_MINUTES))
-    return {**b, "submitUrl": f"https://www.acmicpc.net/submit/{pid}"}
+    return {"code": code, "lines": len(code.splitlines()), "submitUrl": f"https://www.acmicpc.net/submit/{pid}"}
+
+
+@app.get("/api/problems/{pid}/testgen")
+def get_testgen(pid: int):
+    """auto 테스트 생성 상태. 서버가 만드는 도중에 꺼졌으면 여기서 다시 시작한다."""
+    need(pid)
+    return testgen.status(pid, boj.load(pid))
+
+
+@app.post("/api/problems/{pid}/testgen")
+@api_error
+def start_testgen(pid: int):
+    """auto 테스트를 (다시) 만든다. 백그라운드로 하고, 검증을 통과했을 때만 기존 auto* 를 바꾼다."""
+    need(pid)
+    st = boj.load(pid)
+    testgen.start(pid, st)
+    return testgen.status(pid, st)
+
+
+@app.post("/api/problems/{pid}/derive")
+@api_error
+def derive_test(pid: int, body: Lang):
+    """지금 풀이가 틀리는 auto 테스트 중 가장 작은 것을 derived* 로 저장한다."""
+    need(pid)
+    lang = need_lang(body.lang)
+    st = boj.load(pid) or {}
+    return testgen.derive(pid, _code(pid, lang), lang, boj.time_limit_ms(st), spj.mode(pid, st))
 
 
 @app.post("/api/problems/{pid}/check")
@@ -421,12 +427,12 @@ def mark_solved(pid: int, body: Lang):
     """BOJ 에서 AC 를 직접 확인했을 때: solved.ac 확인 없이 AC 로 기록하고 커밋한다.
 
     BOJ 를 서버가 직접 확인할 수는 없다 (채점 현황은 robots.txt 에서 막혀 있고, 사용자 페이지는 로그인이 필요하다).
-    제출본이 없으면 지금 코드의 번들을 커밋한다.
+    제출본이 없으면 지금 코드를 커밋한다.
     """
     p = need(pid)
     lang = need_lang(body.lang)
     if not (workspace.pdir(pid) / f".submitted.{p['language']}").exists():
-        db.upsert(pid, language=lang)        # 제출본이 없으면 화면에서 고른 언어의 지금 코드를 번들해 커밋한다
+        db.upsert(pid, language=lang)        # 제출본이 없으면 화면에서 고른 언어의 지금 코드를 커밋한다
     res = watcher.confirm_ac(pid, manual=True)
     return {**res, "problem": public(db.get(pid))}
 

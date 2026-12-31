@@ -1,10 +1,13 @@
 """문제 작업 폴더 (problems/<번호>/) 와 VSCode 연동."""
+import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
-from .config import LANGS, PROBLEMS, TEMPLATES
+from .config import DATA, LANGS, PROBLEMS, TEMPLATES
 
 
 def pdir(pid) -> Path:
@@ -24,48 +27,38 @@ def ensure_source(pid, lang):
     return p
 
 
-def memo_path(pid) -> Path:
-    return pdir(pid) / "memo.md"
-
-
-def read_memo(pid):
-    """(본문, 수정 시각 ISO 또는 None). VSCode 에서 고쳐도 반영된다."""
-    p = memo_path(pid)
-    if not p.exists():
-        return "", None
-    import datetime
-    mtime = datetime.datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")
-    return p.read_text(encoding="utf-8"), mtime
-
-
-def write_memo(pid, text):
-    p = memo_path(pid)
-    if not text.strip():
-        p.unlink(missing_ok=True)          # 빈 메모는 파일을 남기지 않는다
-        return read_memo(pid)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".md.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(p)                         # 쓰다가 꺼져도 반쯤 쓴 파일이 남지 않게
-    return read_memo(pid)
-
-
-def memo_excerpt(pid, n=60):
-    p = memo_path(pid)
-    if not p.exists():
-        return ""
-    first = next((ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()), "")
-    return first[:n] + ("…" if len(first) > n else "")
+def read_source(pid, lang) -> str:
+    """풀이 파일(main.*) 그대로. 없으면 FileNotFoundError."""
+    return source(pid, lang).read_text(encoding="utf-8")
 
 
 def existing_langs(pid):
     return [lang for lang in LANGS if source(pid, lang).exists()]
 
 
+# 테스트 이름으로 정하는 카테고리 (채점과 화면의 순서). 어디에도 맞지 않으면 custom (직접 만든 것).
+CATEGORIES = ("sample", "auto", "derived", "custom")
+
+
+def category(name):
+    m = re.fullmatch(r"(sample|auto|derived)\d+", name)
+    return m.group(1) if m else "custom"
+
+
+def _test_order(name):
+    num = re.search(r"\d+", name)
+    return CATEGORIES.index(category(name)), re.sub(r"\d+", "", name), int(num.group()) if num else -1, name
+
+
+def test_names(d: Path, categories=None):
+    """d/inputs/ 의 테스트 이름을 실행 순서대로. categories 를 주면 그 카테고리만."""
+    names = [p.stem for p in (d / "inputs").glob("*.in")] if (d / "inputs").is_dir() else []
+    return sorted((n for n in names if categories is None or category(n) in categories), key=_test_order)
+
+
 def tests(pid):
     d = pdir(pid)
-    names = sorted(p.stem for p in (d / "inputs").glob("*.in")) if (d / "inputs").is_dir() else []
-    return [{"name": n, "hasOutput": (d / "outputs" / f"{n}.out").exists()} for n in names]
+    return [{"name": n, "category": category(n), "hasOutput": (d / "outputs" / f"{n}.out").exists()} for n in test_names(d)]
 
 
 def editor_uri(path: Path):
@@ -86,3 +79,30 @@ def open_in_editor(path: Path):
         return False
     r = subprocess.run([str(Path(code) / "code"), "-r", "-g", str(path)], capture_output=True, timeout=15)
     return r.returncode == 0
+
+
+def _ask_extension(source_path: Path, statement: Path):
+    """VSCode 확장(web/vscode)에 소스는 1번, 지문은 2번 그룹에 열어 달라고 한다. 열었으면 True."""
+    req = {"source": str(source_path), "statement": str(statement) if statement.exists() else None}
+    # 창마다 소켓이 하나다. 비정상 종료로 남은 소켓은 연결이 거부되므로 다음 것으로 넘어간다.
+    for sock in (DATA / "vscode").glob("*.sock"):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(5)
+                s.connect(str(sock))
+                s.sendall((json.dumps(req) + "\n").encode())
+                if json.loads(s.makefile(encoding="utf-8").readline()).get("ok"):
+                    return True
+        except ConnectionRefusedError:
+            sock.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def open_problem(pid, lang):
+    """풀이 파일과 problem.md 를 나란히 연다. 확장이 없으면 풀이 파일만 연다."""
+    path = source(pid, lang)
+    asked = _ask_extension(path, pdir(pid) / "problem.md")
+    # 확장으로 열었어도 `code` 를 부른다. 이미 열린 소스 탭으로 가면서 예전처럼 동작한다.
+    return open_in_editor(path) or asked

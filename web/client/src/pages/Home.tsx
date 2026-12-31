@@ -113,10 +113,9 @@ function CurrentCard({ p }: { p?: Problem }) {
         {p.time_limit} · {p.memory_limit} · {p.language === "cpp" ? "C++" : "Python"} · 시작 {formatDate(p.started_at)}
         {p.watching && <span className="warn"> · AC 확인 중</span>}
       </div>
-      {p.memo && <p className="memo-excerpt">📝 {p.memo}</p>}
       <div className="actions">
         <button className="btn" onClick={() => navigate(`/problems/${p.id}`)}>
-          문제 · 메모
+          문제
         </button>
         <button
           className="btn"
@@ -157,7 +156,6 @@ function ProblemList({ title, empty, items, startLabel }: { title: string; empty
             <li key={p.id} className="row">
               <ProblemLink p={p} />
               {p.reason && <span className="muted small">— {p.reason}</span>}
-              {p.memo && <span className="memo-excerpt small">📝 {p.memo}</span>}
               <span className="spacer" />
               <button
                 className="btn"
